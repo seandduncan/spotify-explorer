@@ -1,96 +1,148 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'none'; img-src 'self' data:; font-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Listening History Explorer</title>
 <meta name="color-scheme" content="dark light">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'none'; img-src 'self' data:; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23191919'/%3E%3Cpath d='M3 12V8M6 12V4M9 12V6M12 12V9' stroke='%23338ced' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+<meta name="description" content="Explore your Spotify extended streaming history in your browser. Nothing is uploaded.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/barlow-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/barlow-semi-condensed-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
 </head><body>
-<header class="top">
-  <div class="brand"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 12V8M6 12V4M9 12V6M12 12V9" /></svg><span>Listening History Explorer</span></div>
-  <div id="dsinfo" class="dsinfo"></div>
+<a class="skip" href="#main">Skip to the charts</a>
+<header class="top" id="top">
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V12M7 18V6M11 18V9M15 18V4M19 18V11"/></svg><span>Listening History Explorer</span></div>
   <div class="tools">
-    <div class="seg" id="metric" role="group" aria-label="Measure">
+    <div class="seg" id="metric" role="group" aria-label="Measure by">
       <button type="button" data-v="ms" aria-pressed="true">Time</button><button type="button" data-v="plays" aria-pressed="false">Plays</button>
     </div>
-    <label class="sel">Count a play at <select id="thr"><option value="0">any length</option><option value="30000" selected>30 s+</option><option value="60000">1 min+</option><option value="120000">2 min+</option></select></label>
-    <label class="sel">Time zone <select id="tz"></select></label>
-    <button type="button" id="theme" class="ghost" >Light mode</button>
-    <button type="button" id="importBtn" class="ghost">Import…</button>
+    <label class="field">Count a play after <select id="thr"><option value="0">any length</option><option value="30000" selected>30 seconds</option><option value="60000">1 minute</option><option value="120000">2 minutes</option></select></label>
+    <label class="field">Time zone <select id="tz"></select></label>
+    <button type="button" id="theme" class="btn">Light mode</button>
+    <button type="button" id="importBtn" class="btn">Import a new export</button>
   </div>
 </header>
 
-<main id="app">
+<main id="main">
   <section id="welcome" class="welcome hide">
-    <h1>Your whole listening history, sliced any way you like.</h1>
-    <p>Drop the <b>my_spotify_data.zip</b> file from Spotify's <i>Extended streaming history</i> download here, or pick it (or the JSON files inside it). It is read in this browser and never uploaded anywhere. It stays in this tab unless you tick Remember below.</p>
-    <label class="drop" id="drop"><input type="file" id="file" accept=".zip,.json,application/zip,application/json" multiple><span>Choose the export zip or drop it here</span></label>
-    <label class="sel chk remember"><input type="checkbox" id="remember"> Remember it on this device, so I don't have to import again (kept only in this browser)</label>
+    <h1>Ten years of listening, one page.</h1>
+    <p class="lede">Load the <b>Extended streaming history</b> you downloaded from Spotify. Every play gets laid out by day and hour, and you can slice it by artist, album, song, year, month, week, weekday and hour.</p>
+    <label class="drop" id="drop"><input type="file" id="file" accept=".zip,.json,application/zip,application/json" multiple>
+      <span class="drop-title">Choose my_spotify_data.zip</span><span class="drop-sub">or drop it here. The JSON files inside it work too.</span></label>
+    <label class="check"><input type="checkbox" id="remember"> Remember it on this device so I don't have to load it again</label>
     <p id="progress" class="progress" aria-live="polite"></p>
+    <div class="howto">
+      <h2>Your data stays here</h2>
+      <p>The file is read by this page, in this browser. It's never uploaded, and the page is blocked from sending anything anywhere. If you tick Remember, it's kept in this browser's storage until you remove it.</p>
+      <h2>Don't have the file yet?</h2>
+      <p>In Spotify, open Account, then Privacy settings, then Download your data, and request <b>Extended streaming history</b>. Spotify emails it to you, usually within a few days.</p>
+    </div>
   </section>
 
-  <section id="dash" class="hide">
-    <div class="filters">
+  <div id="dash" class="hide">
+    <div class="filters" id="filters">
       <div class="frow">
-        <div class="seg" id="presets" aria-label="Date range"></div>
-        <label class="sel">From <input type="date" id="from"></label>
-        <label class="sel">To <input type="date" id="to"></label>
-        <div class="seg" id="kinds" aria-label="Type"></div>
-        <div class="search"><input type="search" id="q" placeholder="Find an artist, album or song…" autocomplete="off" aria-label="Find an artist, album or song"><div id="qres" class="qres hide"></div><span id="qcount" class="sr" aria-live="polite"></span></div>
+        <div class="seg scroll" id="presets" role="group" aria-label="Date range"></div>
+        <label class="field">From <input type="date" id="from"></label>
+        <label class="field">To <input type="date" id="to"></label>
       </div>
-      <div class="frow chips" id="chips"></div>
+      <div class="frow">
+        <div class="seg" id="kinds" role="group" aria-label="What to include"></div>
+        <div class="search" role="search">
+          <input type="search" id="q" placeholder="Find an artist, album or song" autocomplete="off" aria-label="Find an artist, album or song" aria-controls="qres">
+          <div id="qres" class="qres hide"></div><span id="qcount" class="sr" aria-live="polite"></span>
+        </div>
+      </div>
+      <div class="frow chips" id="chips" aria-label="Active filters"></div>
     </div>
 
-    <div class="kpis" id="kpis"></div>
+    <section class="hero" aria-labelledby="headline">
+      <h1 id="headline" class="headline"></h1>
+      <p id="subline" class="subline"></p>
+      <div class="spec-head">
+        <p class="hint" id="spechint">Each column is a day (or a few days when the range is long), each row an hour. Brighter means more listening. The bars underneath are each day's total. Drag across to zoom in. Click an hour on the left to filter by it.</p>
+      </div>
+      <div id="spectrogram" class="spec-host"></div>
+      <details class="tbl" data-for="spectrogram"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Day and hour table"></div></details>
+      <dl class="stats" id="stats"></dl>
+    </section>
 
-    <article class="card">
-      <header><h2>Over time</h2><p class="hint">Drag across bars to zoom into a date range, or click one bar to zoom into it. The From and To boxes do the same from the keyboard.</p>
-        <div class="seg sm" id="gran"></div></header>
-      <div id="timeline" class="tl"></div>
-    </article>
+    <section class="block" aria-labelledby="h-top">
+      <header class="bhead"><h2 id="h-top">Who you listened to</h2><p class="hint">The line beside each name shows its listening by year. Click a name to filter everything by it.</p></header>
+      <div class="cols3">
+        <div><div class="lhead"><h3>Artists</h3><button type="button" class="btn sm more" data-list="artist" aria-expanded="false">Show 50</button></div><div id="l-artist" class="list" tabindex="-1"></div></div>
+        <div><div class="lhead"><h3>Albums</h3><button type="button" class="btn sm more" data-list="album" aria-expanded="false">Show 50</button></div><div id="l-album" class="list" tabindex="-1"></div></div>
+        <div><div class="lhead"><h3>Songs</h3><button type="button" class="btn sm more" data-list="song" aria-expanded="false">Show 50</button></div><div id="l-song" class="list" tabindex="-1"></div></div>
+      </div>
+    </section>
 
-    <div class="grid2">
-      <article class="card"><header><h2>Day of week × hour</h2><p class="hint">Click a cell, row or column to filter.</p></header><div id="dowhour" class="scrollx"></div></article>
-      <article class="card"><header><h2>Year × month</h2><p class="hint">Click a cell, row or column to filter.</p></header><div id="yearmonth" class="scrollx"></div></article>
-    </div>
+    <section class="block" aria-labelledby="h-taste">
+      <header class="bhead"><h2 id="h-taste">How your taste moved</h2><p class="hint">Your eight most-listened artists in this selection, stacked over time. Share shows their part of all your listening in each period. Click a band to filter by that artist.</p>
+        <div class="seg sm" id="tasteMode" role="group" aria-label="Show as"><button type="button" data-v="abs" aria-pressed="true">Amount</button><button type="button" data-v="share" aria-pressed="false">Share of listening</button></div></header>
+      <div id="taste" class="chart-host tall"></div>
+      <details class="tbl" data-for="taste"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Taste over time table"></div></details>
+    </section>
 
-    <div class="grid3">
-      <article class="card"><header><h2>Top artists</h2><button class="more ghost sm" data-list="artist">Show 100</button></header><div id="l-artist" class="list"></div></article>
-      <article class="card"><header><h2>Top albums</h2><button class="more ghost sm" data-list="album">Show 100</button></header><div id="l-album" class="list"></div></article>
-      <article class="card"><header><h2>Top songs</h2><button class="more ghost sm" data-list="song">Show 100</button></header><div id="l-song" class="list"></div></article>
-    </div>
+    <section class="block" aria-labelledby="h-when">
+      <header class="bhead"><h2 id="h-when">When you listen</h2><p class="hint">Click a cell to filter by it.</p></header>
+      <div class="cols2">
+        <div><h3>Your week</h3><div id="week" class="chart-host"></div>
+          <details class="tbl" data-for="week"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Your week table"></div></details></div>
+        <div><div class="lhead"><h3 id="calTitle">Every day of the year</h3><label class="field sm">Year <select id="calYear"></select></label></div><div id="calendar" class="chart-host"></div>
+          <details class="tbl" data-for="calendar"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Every day of the year table"></div></details></div>
+      </div>
+      <h3 class="mt">Year by month</h3>
+      <div id="yearmonth" class="scrollx" tabindex="0" role="region" aria-label="Listening by year and month"></div>
+    </section>
 
-    <article class="card">
-      <header><h2>Breakdown</h2>
+    <section class="block" aria-labelledby="h-new">
+      <header class="bhead"><h2 id="h-new">Discoveries</h2><p class="hint">Artists you played for the first time ever, by month, counting only those in this selection. The list shows the ones you went on to play most.</p></header>
+      <div class="cols2 wide-left">
+        <div><div id="discover" class="chart-host"></div><details class="tbl" data-for="discover"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Discoveries table"></div></details></div>
+        <div><h3>Biggest finds</h3><div id="l-finds" class="list" tabindex="-1"></div></div>
+      </div>
+    </section>
+
+    <section class="block" aria-labelledby="h-map">
+      <header class="bhead"><h2 id="h-map">Where the hours went</h2><p class="hint">Each box is an artist, sized by your listening. Click one to see its albums and songs; click the path above the boxes to go back up.</p></header>
+      <div id="treemap" class="chart-host tall"></div>
+    </section>
+
+    <section class="block" aria-labelledby="h-pivot">
+      <header class="bhead"><h2 id="h-pivot">Breakdown</h2>
         <div class="pivotctl">
-          <label class="sel">Rows <select id="prow"></select></label>
-          <label class="sel">Columns <select id="pcol"></select></label>
-          <label class="sel">Show <select id="pn"><option>15</option><option selected>25</option><option>50</option><option>100</option></select></label>
-          <label class="sel chk"><input type="checkbox" id="pshare"> Each row as % of its total</label>
+          <label class="field">Rows <select id="prow"></select></label>
+          <label class="field">Columns <select id="pcol"></select></label>
+          <label class="field">Show <select id="pn"><option>15</option><option selected>25</option><option>50</option><option>100</option></select></label>
+          <label class="check"><input type="checkbox" id="pshare"> Each row as a share of its total</label>
         </div></header>
-      <div id="pivot" class="scrollx"></div>
-    </article>
+      <div id="pivot" class="scrollx" tabindex="0" role="region" aria-label="Breakdown table"></div>
+    </section>
 
-    <div class="grid3">
-      <article class="card"><header><h2>Platform</h2></header><div id="l-platform" class="list"></div></article>
-      <article class="card"><header><h2>Device</h2></header><div id="l-device" class="list"></div></article>
-      <article class="card"><header><h2>Country</h2></header><div id="l-country" class="list"></div></article>
-      <article class="card"><header><h2>How plays started</h2></header><div id="l-rstart" class="list"></div></article>
-      <article class="card"><header><h2>How plays ended</h2></header><div id="l-rend" class="list"></div></article>
-      <article class="card"><header><h2>Shuffle</h2></header><div id="l-shuffle" class="list"></div></article>
-    </div>
+    <section class="block" aria-labelledby="h-habits">
+      <header class="bhead"><h2 id="h-habits">Habits</h2><p class="hint">How and where you listened. Click a row to filter by it.</p></header>
+      <div class="cols3">
+        <div><h3>Platform</h3><div id="l-platform" class="list" tabindex="-1"></div></div>
+        <div><h3>Device</h3><div id="l-device" class="list" tabindex="-1"></div></div>
+        <div><h3>Country</h3><div id="l-country" class="list" tabindex="-1"></div></div>
+        <div><h3>How plays started</h3><div id="l-rstart" class="list" tabindex="-1"></div></div>
+        <div><h3>How plays ended</h3><div id="l-rend" class="list" tabindex="-1"></div></div>
+        <div><h3>Shuffle</h3><div id="l-shuffle" class="list" tabindex="-1"></div></div>
+      </div>
+    </section>
 
-    <article class="card">
-      <header><h2>Plays</h2><p class="hint" id="loghint"></p>
-        <div class="seg sm" id="logorder"><button type="button" data-v="new" aria-pressed="true">Newest</button><button type="button" data-v="old" aria-pressed="false">Oldest</button><button type="button" data-v="long" aria-pressed="false">Longest</button></div></header>
-      <div class="scrollx"><table class="log" id="log"></table></div>
-      <button type="button" class="ghost sm" id="logmore">Show more</button>
-    </article>
+    <section class="block" aria-labelledby="h-log">
+      <header class="bhead"><h2 id="h-log">Every play</h2><p class="hint" id="loghint"></p>
+        <div class="seg sm" id="logorder" role="group" aria-label="Order"><button type="button" data-v="new" aria-pressed="true">Newest first</button><button type="button" data-v="old" aria-pressed="false">Oldest first</button><button type="button" data-v="long" aria-pressed="false">Longest first</button></div></header>
+      <div class="scrollx" tabindex="0" role="region" aria-label="Every play table"><table class="log" id="log"></table></div>
+      <button type="button" class="btn" id="logmore">Show 200 more</button>
+    </section>
     <footer class="foot"><span id="savednote"></span> <button type="button" class="link" id="forget">Remove it from this browser</button> <button type="button" class="link" id="saveNow">Remember it on this device</button></footer>
-  </section>
+  </div>
 </main>
 <input type="file" id="file2" accept=".zip,.json,application/zip,application/json" multiple hidden>
-<div id="busy" class="busy hide" aria-live="polite"></div>
+<div id="busy" class="busy hide" role="status" aria-live="polite"></div>
+<div id="announce" class="sr" aria-live="polite"></div>
 <script type="module" src="js/app.js"></script>
 </body></html>

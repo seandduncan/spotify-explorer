@@ -62,6 +62,9 @@ export function derive(ds, tz) {
     shuffle[i] = cols.flags[i] & 1; skip[i] = cols.rend[i] === fwd ? 1 : 0;
   }
   const y0 = civil(minDay).y, y1 = civil(maxDay).y;
+  // First day each artist was ever played (any length, any filter): used by Discoveries.
+  const artistFirst = new Int32Array(ds.dims.artists.length).fill(2147483647);
+  for (let i = 0; i < n; i++) if (day[i] < artistFirst[artist[i]]) artistFirst[artist[i]] = day[i];
   for (let i = 0; i < n; i++) ym[i] = (year[i] - y0) * 12 + month[i] - 1;
   const D = ds.dims, tc = trackCols;
   const withArtist = (names, arr) => (i) => `${names[i]} · ${D.artists[arr[i]]}`;
@@ -82,7 +85,7 @@ export function derive(ds, tz) {
     shuffle: { label: 'Shuffle', col: shuffle, size: 2, name: i => (i ? 'Shuffle on' : 'Shuffle off'), ordered: true, from: 0 },
     kind: { label: 'Type', col: kind, size: 3, name: i => KIND_NAMES[i] },
   };
-  return { n, ds, tz, day, week, dims, minDay, maxDay, y0, y1, skip, ms: cols.ms, end: cols.end, hour, dow, year, ym };
+  return { n, ds, tz, day, week, dims, minDay, maxDay, y0, y1, skip, ms: cols.ms, end: cols.end, hour, dow, year, ym, artistFirst };
 }
 
 export const hourName = (h) => (h === 0 ? '12 AM' : h < 12 ? `${h} AM` : h === 12 ? '12 PM' : `${h - 12} PM`);

@@ -1,0 +1,19 @@
+{
+  "name": "spotify-explorer",
+  "private": true,
+  "type": "module",
+  "description": "Dev tooling only. The site in web/ has no build step.",
+  "scripts": {
+    "vendor": "node tools/vendor.mjs",
+    "fixture": "node tools/make_fixture.mjs",
+    "test": "node tools/vt/run.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/barlow": "5.3.0",
+    "@fontsource/barlow-semi-condensed": "5.3.0",
+    "axe-core": "4.14.1",
+    "echarts": "6.1.0",
+    "fflate": "0.8.3",
+    "playwright-core": "^1"
+  }
+}

@@ -48,101 +48,17 @@ export function tip(evt, lines) {
   tipEl.style.left = `${Math.max(8, x)}px`; tipEl.style.top = `${Math.max(8, y)}px`;
 }
 
-function niceTicks(max, count = 4) {
-  if (max <= 0) return [0];
-  const raw = max / count, mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map(s => s * mag).find(s => s >= raw);
-  const out = []; for (let v = 0; v <= max + step * 0.001; v += step) out.push(v);
-  if (out[out.length - 1] < max) out.push(out[out.length - 1] + step);
-  return out;
-}
-
-// Bars along time, with a drag-to-select range. buckets: [{label, value, a, b}] (a..b = day range)
-export function timeline(host, { buckets, fmt, tipLines, onRange, onPick, label }) {
-  if (!buckets.length) { host.replaceChildren(el('p', { class: 'empty' }, 'No dates in this range.')); return; }
-  const W = Math.max(320, host.clientWidth), H = 220, L = 44, R = 8, T = 12, B = 26;
-  const pw = W - L - R, ph = H - T - B;
-  const n = buckets.length;
-  const max = Math.max(1, ...buckets.map(b => b.value));
-  const ticks = niceTicks(max);
-  const top = ticks[ticks.length - 1];
-  const svg = sv('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': label || 'Listening over time' });
-  for (const t of ticks) {
-    const y = T + ph - (t / top) * ph;
-    svg.append(sv('line', { x1: L, x2: W - R, y1: y, y2: y, class: t ? 'grid' : 'base' }));
-    svg.append(sv('text', { x: L - 6, y: y + 4, class: 'tick', 'text-anchor': 'end' }, fmt(t)));
-  }
-  const slot = pw / Math.max(1, n), bw = Math.max(1, Math.min(24, slot - (slot > 4 ? 2 : slot > 2 ? 1 : 0)));
-  const r = Math.min(4, bw / 2);
-  let d = '';
-  buckets.forEach((b, i) => {
-    if (b.value <= 0) return;
-    const h = Math.max(1, (b.value / top) * ph), x = L + i * slot + (slot - bw) / 2, y = T + ph - h;
-    const rr = Math.min(r, h);
-    d +=`M${x},${T + ph}V${y + rr}Q${x},${y} ${x + rr},${y}H${x + bw - rr}Q${x + bw},${y} ${x + bw},${y + rr}V${T + ph}Z`;
-  });
-  svg.append(sv('path', { d, class: 'bar' }));
-  // x labels: pick about 8 evenly spaced
-  // x labels: majors (year starts, month starts) when they fit, else evenly spaced; never overlapping
-  const room = 64;
-  let cand = buckets.map((b, i) => i);
-  const majors = cand.filter(i => buckets[i].major);
-  if (majors.length >= 2) cand = majors;
-  let last = -Infinity;
-  for (const i of cand) {
-    const x = L + i * slot + slot / 2;
-    if (x - last < room || x > W - R - 20) continue;
-    last = x;
-    svg.append(sv('text', { x, y: H - 8, class: 'tick', 'text-anchor': 'middle' }, buckets[i].short || buckets[i].label));
-  }
-  const hl = sv('rect', { class: 'hover', y: T, height: ph, width: Math.max(slot, 2), x: -99 });
-  const sel = sv('rect', { class: 'sel', y: T, height: ph, width: 0, x: -99 });
-  svg.append(hl, sel);
-  const hit = sv('rect', { x: L, y: T, width: pw, height: ph + B, fill: 'transparent', class: 'hit' });
-  svg.append(hit);
-  const at = (e) => { const p = svg.getBoundingClientRect(); return Math.min(n - 1, Math.max(0, Math.floor((e.clientX - p.left - L) / slot))); };
-  let drag = null;
-  hit.addEventListener('pointermove', (e) => {
-    const i = at(e);
-    hl.setAttribute('x', L + i * slot);
-    if (drag != null) {
-      const a = Math.min(drag, i), b = Math.max(drag, i);
-      sel.setAttribute('x', L + a * slot); sel.setAttribute('width', (b - a + 1) * slot);
-    }
-    tip(e, tipLines(buckets[i]));
-  });
-  hit.addEventListener('pointerleave', () => { hl.setAttribute('x', -99); tip(null, null); });
-  hit.addEventListener('pointerdown', (e) => { drag = at(e); hit.setPointerCapture(e.pointerId); });
-  hit.addEventListener('pointerup', (e) => {
-    if (drag == null) return;
-    const i = at(e), a = Math.min(drag, i), b = Math.max(drag, i);
-    drag = null; sel.setAttribute('width', 0); tip(null, null);
-    if (a === b) onPick?.(buckets[a]); else onRange(buckets[a].a, buckets[b].b);
-  });
-  host.replaceChildren(svg);
-}
-
-// Sequential ramp (one hue, light -> dark in light mode; dim -> bright in dark mode).
-const RAMP_L = ['#eef5fe', '#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac', '#0e3d7e'];
-const RAMP_D = ['#1d2430', '#17304f', '#0f4a96', '#1757ac', '#2370cd', '#338ced', '#6aabf1', '#b6d5f8'];
-const dark = () => document.documentElement.dataset.theme === 'dark';
-export function rampColor(t) {
-  const R = dark() ? RAMP_D : RAMP_L;
-  if (!(t > 0)) return 'var(--cell-empty)';
-  const i = Math.min(R.length - 1, Math.max(1, Math.round(Math.sqrt(t) * (R.length - 1))));
-  return R[i];
-}
-export const inkOn = (t) => {
-  const R = dark() ? RAMP_D : RAMP_L;
-  const i = Math.round(Math.sqrt(Math.max(0, t)) * (R.length - 1));
-  return dark() ? (i >= 6 ? '#0b0b0b' : '#efefef') : (i >= 4 ? '#ffffff' : '#191919');
+export function stepOf(t) { return t > 0 ? Math.min(7, Math.max(1, Math.ceil(Math.sqrt(t) * 7))) : 0; }
+const inkClass = (step) => {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  return dark ? (step >= 5 ? 'ink-d' : 'ink-l') : (step >= 4 ? 'ink-l' : 'ink-d');
 };
 
 // Grid heatmap: rows x cols of values, labels, click on a cell.
-export function heatmap(host, { rows, cols, colNames, values, fmt, tipLines, onCell, onRow, onCol, cellW = 0, showValues = false, label }) {
+export function heatmap(host, { rows, cols, colNames, values, fmt, tipLines, onCell, onRow, onCol, showValues = false, label, cornerLabel }) {
   const max = Math.max(1, ...values.flat());
   const table = el('table', { class: 'heat' });
-  const head = el('tr'); head.append(el('th'));
+  const head = el('tr'); const corner = el('th', { scope: 'col' }); corner.append(el('span', { class: 'sr' }, cornerLabel || 'Row')); head.append(corner);
   const hdr = (text, cls, scope, fn, aria) => {
     const th = el('th', { class: cls, scope });
     if (fn) { const b = el('button', { type: 'button', class: 'hbtn', 'aria-label': aria }, text); b.onclick = fn; th.append(b); } else th.textContent = text;
@@ -158,9 +74,9 @@ export function heatmap(host, { rows, cols, colNames, values, fmt, tipLines, onC
       const v = values[i][j], t = v / max;
       const td = el('td', { tabindex: i === 0 && j === 0 ? 0 : -1, 'aria-label': tipLines(i, j).map(x => x.filter(Boolean).join(' ')).join(', ') });
       td.dataset.r = i; td.dataset.c = j;
-      td.style.background = rampColor(t);
-      if (cellW) td.style.minWidth = `${cellW}px`;
-      if (showValues && v) { td.textContent = fmt(v); td.style.color = inkOn(t); }
+      const step = stepOf(t);
+      td.className = `r${step}`;
+      if (showValues && v) { td.textContent = fmt(v); td.classList.add(inkClass(step)); }
       td.addEventListener('pointermove', (e) => tip(e, tipLines(i, j)));
       td.addEventListener('pointerleave', () => tip(null, null));
       td.addEventListener('focus', () => { const b = td.getBoundingClientRect(); tip({ clientX: b.right, clientY: b.bottom }, tipLines(i, j)); });
@@ -196,10 +112,11 @@ export function barList(host, { items, onPick, tipLines, empty = 'Nothing here f
     nm.append(el('span', { class: 'n1' }, it.name));
     if (it.sub) nm.append(el('span', { class: 'n2' }, it.sub));
     const val = el('span', { class: 'val' }, it.valueText);
+    const spark = it.spark ? sparkline(it.spark) : null;
     const track = el('span', { class: 'track' });
     const fill = el('span', { class: 'fill' }); fill.style.width = `${(it.value / max) * 100}%`;
     track.append(fill);
-    btn.append(rank, nm, val, track);
+    btn.append(...[rank, nm, spark, val, track].filter(Boolean));
     btn.onclick = (e) => onPick(it.key, e);
     if (tipLines) {
       btn.addEventListener('pointermove', (e) => tip(e, tipLines(it)));
@@ -208,4 +125,27 @@ export function barList(host, { items, onPick, tipLines, empty = 'Nothing here f
     li.append(btn); ol.append(li);
   });
   host.replaceChildren(ol);
+}
+
+// Tiny trend line (one value per year). The peak year is marked.
+export function sparkline(vals) {
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'spark'); svg.setAttribute('viewBox', '0 0 64 22'); svg.setAttribute('aria-hidden', 'true');
+  if (!vals || vals.length < 2) return svg;
+  const max = Math.max(1, ...vals), n = vals.length;
+  const pts = vals.map((v, i) => [2 + (i * 60) / (n - 1), 20 - (v / max) * 18]);
+  svg.append(sv('path', { d: pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('') }));
+  let mi = 0; vals.forEach((v, i) => { if (v > vals[mi]) mi = i; });
+  svg.append(sv('circle', { cx: pts[mi][0], cy: pts[mi][1], r: 2.5 }));
+  return svg;
+}
+
+// Plain table from {columns, rows} for the "Show as a table" views.
+export function dataTable(host, { columns, rows }) {
+  const t = el('table', { class: 'dtable' });
+  const hr = el('tr'); columns.forEach((c, i) => hr.append(el('th', { scope: 'col', class: i ? 'num' : null }, c)));
+  const th = el('thead'); th.append(hr); t.append(th);
+  const tb = el('tbody');
+  for (const r of rows) { const tr = el('tr'); r.forEach((x, i) => tr.append(el('td', { class: i ? 'num' : null }, String(x)))); tb.append(tr); }
+  t.append(tb); host.replaceChildren(t);
 }
