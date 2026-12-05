@@ -60,12 +60,12 @@
     <section class="hero" aria-labelledby="headline">
       <h1 id="headline" class="headline"></h1>
       <p id="subline" class="subline"></p>
+      <dl class="stats" id="stats"></dl>
       <div class="spec-head">
         <p class="hint" id="spechint">Each column is a day (or a few days when the range is long), each row an hour. Brighter means more listening. The bars underneath are each day's total. Drag across to zoom in. Click an hour on the left to filter by it.</p>
       </div>
       <div id="spectrogram" class="spec-host"></div>
       <details class="tbl" data-for="spectrogram"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Day and hour table"></div></details>
-      <dl class="stats" id="stats"></dl>
     </section>
 
     <section class="block" aria-labelledby="h-top">
@@ -89,15 +89,15 @@
       <div class="cols2">
         <div><h3>Your week</h3><div id="week" class="chart-host"></div>
           <details class="tbl" data-for="week"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Your week table"></div></details></div>
-        <div><div class="lhead"><h3 id="calTitle">Every day of the year</h3><label class="field sm">Year <select id="calYear"></select></label></div><div id="calendar" class="chart-host"></div>
-          <details class="tbl" data-for="calendar"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Every day of the year table"></div></details></div>
+        <div><h3>Year by month</h3>
+          <div id="yearmonth" class="scrollx" tabindex="0" role="region" aria-label="Listening by year and month"></div></div>
       </div>
-      <h3 class="mt">Year by month</h3>
-      <div id="yearmonth" class="scrollx" tabindex="0" role="region" aria-label="Listening by year and month"></div>
+      <div class="full"><div class="lhead"><h3 id="calTitle">Every day of the year</h3><label class="field sm">Year <select id="calYear"></select></label></div><div id="calendar" class="chart-host"></div>
+        <details class="tbl" data-for="calendar"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Every day of the year table"></div></details></div>
     </section>
 
     <section class="block" aria-labelledby="h-new">
-      <header class="bhead"><h2 id="h-new">Discoveries</h2><p class="hint">Artists you played for the first time ever, by month, counting only those in this selection. The list shows the ones you went on to play most.</p></header>
+      <header class="bhead"><h2 id="h-new">Discoveries</h2><p class="hint">Artists you played for the first time ever, by month, counting only those in this selection. The list shows the ones you went on to play most. The first month of your export is left out, because everything in it counts as new.</p></header>
       <div class="cols2 wide-left">
         <div><div id="discover" class="chart-host"></div><details class="tbl" data-for="discover"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Discoveries table"></div></details></div>
         <div><h3>Biggest finds</h3><div id="l-finds" class="list" tabindex="-1"></div></div>
@@ -107,6 +107,8 @@
     <section class="block" aria-labelledby="h-map">
       <header class="bhead"><h2 id="h-map">Where the hours went</h2><p class="hint">Each box is an artist, sized by your listening. Click one to see its albums and songs; click the path above the boxes to go back up.</p></header>
       <div id="treemap" class="chart-host tall"></div>
+      <p class="hint treemap-note">The map needs a wider screen. Open the table below for the same numbers.</p>
+      <details class="tbl" data-for="treemap"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Treemap table"></div></details>
     </section>
 
     <section class="block" aria-labelledby="h-pivot">

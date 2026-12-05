@@ -5,7 +5,7 @@ export async function listZip(file) {
   const tail = new DataView(await file.slice(file.size - tailLen).arrayBuffer());
   let eocd = -1;
   for (let i = tailLen - 22; i >= 0; i--) if (tail.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
-  if (eocd < 0) throw new Error('This file is not a zip archive.');
+  if (eocd < 0) throw new Error('This file is not a zip archive, or it is incomplete. Try downloading it again.');
   const bad = () => new Error('This zip looks damaged. Try downloading the export again.');
   const count = tail.getUint16(eocd + 10, true);
   const cdSize = tail.getUint32(eocd + 12, true);

@@ -68,10 +68,10 @@ async function load(p, file = FIX, remember = false) {
   await p.waitForSelector('#welcome:not(.hide)', { timeout: 15000 });
   if (remember) await p.check('#remember');
   await p.setInputFiles('#file', file);
-  await p.waitForFunction(() => window.__LHE?.S.idx && document.querySelectorAll('#l-artist li').length > 0, null, { timeout: 120000 });
-  await p.waitForTimeout(300);
+  await p.waitForFunction(() => window.__LHE?.S.idx && !window.__LHE.S.pending && document.querySelectorAll('#l-artist li').length > 0, null, { timeout: 120000 });
 }
-const settle = (p) => p.waitForTimeout(150);
+// Rendering is scheduled (rAF + timeout), so wait until the app says it is done rather than for a fixed time.
+const settle = async (p) => { await p.waitForTimeout(40); await p.waitForFunction(() => !window.__LHE || !window.__LHE.S.pending, null, { timeout: 20000 }); };
 
 // ---------- suite: errors ----------
 async function errorsSuite() {
@@ -104,6 +104,8 @@ async function errorsSuite() {
   }
   check('errors.no-outside-requests', p.outside.length === 0, p.outside.slice(0, 3).join(', '));
   check('errors.no-script-injection', !(await p.evaluate(() => window.__xss)), 'names with HTML must render as text');
+  const injected = await p.evaluate(() => document.querySelectorAll('main img, main script, main iframe, main svg image, .tip img, .tip script').length);
+  check('errors.no-injected-elements', injected === 0, `${injected} injected elements`);
   check('errors.csp-meta', await p.evaluate(() => /connect-src 'none'/.test(document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content || '')));
   await p.ctx.close();
 
@@ -125,7 +127,8 @@ async function errorsSuite() {
     const f = join(OUT, 'bad', name); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, body);
     const b = await page();
     await b.goto(`${BASE}/?test`); await b.waitForSelector('#welcome:not(.hide)');
-    await b.setInputFiles('#file', f); await b.waitForTimeout(800);
+    await b.setInputFiles('#file', f);
+    await b.waitForFunction(() => { const t = document.getElementById('progress').textContent; return t.length > 10 && !/…|\.\.\.|%/.test(t); }, null, { timeout: 10000 }).catch(() => {});
     const msg = (await b.textContent('#progress')).trim();
     check(`errors.bad-file.${name}`, b.errors.length === 0 && msg.length > 10 && !/undefined|TypeError|position \d/.test(msg) && !(await b.isVisible('#dash')), msg);
     await b.ctx.close();
@@ -133,7 +136,7 @@ async function errorsSuite() {
 }
 
 // ---------- suite: data (app engine vs an independent count in Node) ----------
-function reference(rowsFile, tz = 'America/New_York', thr = 30000) {
+function reference(rowsFile, tz = 'America/New_York', thr = 30000, keep = null) {
   const { audio, video } = JSON.parse(readFileSync(rowsFile, 'utf8'));
   const seen = new Set(), rows = [];
   for (const r of [...audio, ...video]) {
@@ -143,7 +146,9 @@ function reference(rowsFile, tz = 'America/New_York', thr = 30000) {
   const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', weekday: 'short', hour: 'numeric' });
   const DOWS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   let ms = 0, plays = 0; const years = {}, dh = new Array(168).fill(0), art = new Map();
+  const dayOf = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
   for (const r of rows) {
+    if (keep && !keep(r, dayOf.format(new Date(Date.parse(r.ts) - Math.round(r.ms_played / 1000) * 1000)))) continue;
     ms += r.ms_played; if (r.ms_played >= thr) plays++;
     const start = Date.parse(r.ts) - Math.round(r.ms_played / 1000) * 1000;
     const p = Object.fromEntries(f.formatToParts(new Date(start)).map(x => [x.type, x.value]));
@@ -173,6 +178,20 @@ async function dataSuite() {
   const utc = await p.evaluate(() => window.__LHE.stats());
   const refU = reference(FIX.replace(/\.zip$/, '.rows.json'), 'UTC');
   check('data.utc-weekday-hour', utc.dh.every((x, i) => x === refU.dh[i]) && utc.ms === ref.ms, '');
+  // Plays mode, an artist filter and a date range that spans both DST changes in New York
+  await p.selectOption('#tz', 'America/New_York'); await settle(p);
+  await p.click('#metric button[data-v=plays]'); await settle(p);
+  const who = ref.top[1];
+  await p.evaluate((who) => { const d = window.__LHE.S.v.dims.artist; for (let k = 0; k < d.size; k++) if (d.name(k) === who) { window.__LHE.toggle('artist', k); break; } }, who); await settle(p);
+  await p.evaluate(() => { location.hash = location.hash + '&from=2021-03-01&to=2021-11-30'; }); await settle(p);
+  const fApp = await p.evaluate(() => window.__LHE.stats());
+  const fRef = reference(FIX.replace(/\.zip$/, '.rows.json'), 'America/New_York', 30000, (r, day) => r.master_metadata_album_artist_name === who && day >= '2021-03-01' && day <= '2021-11-30');
+  check('data.filtered-plays-dst', fRef.ms > 0 && fApp.ms === fRef.ms && fApp.plays === fRef.plays && fApp.dh.every((x, i) => x === fRef.dh[i]), `app ${fApp.ms} ms / ${fApp.plays} plays, reference ${fRef.ms} ms / ${fRef.plays} plays`);
+  // Treemap: no box is bigger than the box it sits in
+  const tm = await p.evaluate(() => window.__LHE.option('treemap')?.series?.[0]?.data || []);
+  const bad = []; const walk = (n) => { const kids = n.children || []; const sum = kids.reduce((t, c) => t + (c.value || 0), 0); if (kids.length && sum > n.value * 1.0001) bad.push(n.name); kids.forEach(walk); };
+  tm.forEach(walk);
+  check('data.treemap-sums', tm.length > 0 && bad.length === 0, bad.slice(0, 3).join(', '));
   await p.ctx.close();
 }
 
@@ -208,13 +227,39 @@ async function flowsSuite() {
   await settle(p);
   const empty = await p.$$eval('details.tbl', ds => ds.filter(d => !d.querySelector('tbody tr')).map(d => d.dataset.for));
   check('flows.table-views', empty.length === 0, empty.join(', '));
+  // Enter on a list item keeps focus on that item after the page redraws
+  await p.click('#chips .link').catch(() => {}); await settle(p);
+  await p.focus('#l-album li button'); const alb = await p.textContent('#l-album li .n1'); await p.keyboard.press('Enter'); await settle(p);
+  check('flows.focus-kept', await p.evaluate((alb) => document.activeElement?.closest('#l-album li')?.querySelector('.n1')?.textContent === alb, alb), await p.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
+  // Back returns to the previous filter
+  const h1 = await p.evaluate(() => location.hash), c1 = await p.textContent('#chips');
+  await p.click('#l-song li:nth-child(1) button'); await settle(p);
+  const h2 = await p.evaluate(() => location.hash);
+  await p.goBack(); await settle(p);
+  const chipsBack = await p.textContent('#chips');
+  check('flows.back-restores', h2 !== h1 && (await p.evaluate(() => location.hash)) === h1 && chipsBack === c1, `${h1} -> ${h2} -> back: ${chipsBack.slice(0, 60)}`);
+  // chart hosts have short accessible names
+  const long = await p.$$eval('[role=img][aria-label]', es => es.filter(e => e.getAttribute('aria-label').length >= 300).map(e => e.id));
+  check('flows.chart-labels-short', long.length === 0, long.join(', '));
+  // ECharts tooltips use the page's tooltip classes
+  { const b = await p.locator('#taste').boundingBox(); let found = false;
+    for (let x = 0.2; x < 0.95 && !found; x += 0.15) { await p.mouse.move(b.x + b.width * x, b.y + b.height * 0.7); await p.waitForTimeout(120); found = await p.evaluate(() => [...document.querySelectorAll('.tt-h')].some(e => e.getBoundingClientRect().width > 0)); }
+    check('flows.tooltip-classes', found); }
   // forget clears storage and returns to the welcome screen
-  await p.click('#forget'); await p.waitForSelector('#welcome:not(.hide)', { timeout: 15000 });
+  await p.click('#forget'); await p.click('#forget'); await p.waitForSelector('#welcome:not(.hide)', { timeout: 15000 });
   await p.reload(); await p.waitForTimeout(800);
   check('flows.forget', await p.isVisible('#welcome'));
   // without Remember nothing is kept
-  const q = await page(); await load(q, FIX, false); await q.reload(); await q.waitForTimeout(800);
-  check('flows.not-saved-by-default', await q.isVisible('#welcome'));
+  const q = await page(); await load(q, FIX, false);
+  const stored = await q.evaluate(() => new Promise((res) => { const r = indexedDB.open('spotify-explorer'); r.onsuccess = () => { const db = r.result; const names = [...db.objectStoreNames]; if (!names.length) { db.close(); res(0); return; } const t = db.transaction(names, 'readonly'); let n = 0, left = names.length; for (const nm of names) { const c = t.objectStore(nm).count(); c.onsuccess = () => { n += c.result; if (!--left) { db.close(); res(n); } }; } }; r.onerror = () => res(-1); }));
+  await q.reload(); await q.waitForTimeout(800);
+  check('flows.not-saved-by-default', await q.isVisible('#welcome') && stored === 0, `${stored} records in IndexedDB`);
+  // a tap on the hero reads a value and does not change the filters
+  const t = await page({ w: 390, h: 844, touch: true }); await load(t);
+  const h0 = await t.evaluate(() => location.hash);
+  { const b = await t.locator('#spectrogram canvas').boundingBox(); await t.touchscreen.tap(b.x + b.width * 0.5, b.y + 60); await settle(t); }
+  check('flows.tap-hero-no-filter', (await t.evaluate(() => location.hash)) === h0, await t.evaluate(() => location.hash));
+  await t.ctx.close();
   await q.ctx.close();
   await p.ctx.close();
 }
@@ -222,6 +267,20 @@ async function flowsSuite() {
 // ---------- suite: layout (every viewport, both themes) ----------
 const VIEWPORTS = { phone: [390, 844, true], small: [320, 640, true], tablet: [768, 1024, true], laptop: [1280, 800, false], desktop: [1440, 900, false], wide: [1920, 1080, false] };
 async function layoutSuite() {
+  { // phone in landscape: sticky bars must leave most of the screen for content
+    const p = await page({ w: 844, h: 390, touch: true }); await load(p);
+    await p.evaluate(() => scrollTo(0, 1200)); await p.waitForTimeout(100);
+    const cover = await p.evaluate(() => [...document.querySelectorAll('.top,.filters')].filter(e => getComputedStyle(e).position === 'sticky').reduce((t, e) => t + e.getBoundingClientRect().height, 0) / innerHeight);
+    check('layout.landscape-sticky', cover <= 0.35, `${Math.round(cover * 100)}% of the height`);
+    await p.ctx.close();
+  }
+  { // a very long name in a filter chip still fits a 320px screen
+    const p = await page({ w: 320, h: 640, touch: true }); await load(p);
+    await p.evaluate(() => { const d = window.__LHE.S.v.dims.song; let best = 0, k = 0; for (let i = 0; i < d.size; i++) { const n = d.name(i).length; if (n > best) { best = n; k = i; } } window.__LHE.toggle('song', k); }); await settle(p);
+    const over = await p.evaluate(() => Math.max(...[...document.querySelectorAll('#chips .chip')].map(c => c.getBoundingClientRect().right)) - innerWidth);
+    check('layout.long-chip-320', over <= 0 && (await p.evaluate(() => document.scrollingElement.scrollWidth - innerWidth)) <= 0, `${Math.round(over)}px over`);
+    await p.ctx.close();
+  }
   for (const theme of ['dark', 'light']) for (const [vp, [w, h, touch]] of Object.entries(VIEWPORTS)) {
     const p = await page({ w, h, theme, touch });
     await p.goto(`${BASE}/?test`); await p.waitForSelector('#welcome:not(.hide)');
@@ -280,10 +339,13 @@ async function perfSuite() {
   const p = await page();
   const s = Date.now(); await load(p, BIG); const imp = Date.now() - s;
   const n = await p.evaluate(() => window.__LHE.S.v.n);
-  check('perf.import-240k', imp < 20000, `${(imp / 1000).toFixed(1)} s for ${n.toLocaleString()} streams`);
+  check(`perf.import-${Math.round(n / 1000)}k`, imp < 20000, `${(imp / 1000).toFixed(1)} s for ${n.toLocaleString()} streams`);
   const times = await p.evaluate(() => { const t = []; for (let i = 0; i < 5; i++) { const a = performance.now(); window.__LHE.render(); t.push(performance.now() - a); } return t.sort((x, y) => x - y); });
   check('perf.render-median', times[2] < 700 ? true : times[2] < 1200 ? 'warn' : false, `${times[2].toFixed(0)} ms (all: ${times.map(x => x.toFixed(0)).join(', ')})`);
-  const f = await p.evaluate(() => { const a = performance.now(); document.querySelector('#l-artist li button').click(); return performance.now() - a; });
+  await p.click('#metric button[data-v=plays]'); await settle(p);
+  const tp = await p.evaluate(() => { const t = []; for (let i = 0; i < 3; i++) { const a = performance.now(); window.__LHE.render(); t.push(performance.now() - a); } return t.sort((x, y) => x - y); });
+  check('perf.render-plays-mode', tp[1] < 700 ? true : tp[1] < 1200 ? 'warn' : false, `${tp[1].toFixed(0)} ms`);
+  const f = await p.evaluate(() => { const a = performance.now(); document.querySelector('#l-artist li button').click(); window.__LHE.render(); return performance.now() - a; });
   check('perf.filter-click', f < 700 ? true : f < 1200 ? 'warn' : false, `${f.toFixed(0)} ms`);
   const mem = await p.evaluate(() => performance.memory ? performance.memory.usedJSHeapSize / 1e6 : 0);
   check('perf.memory', mem < 600 ? true : 'warn', `${mem.toFixed(0)} MB heap`);

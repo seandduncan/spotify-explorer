@@ -79,8 +79,8 @@ export function derive(ds, tz) {
     ym: { label: 'Month', col: ym, size: (y1 - y0 + 1) * 12, name: i => `${MONTHS[i % 12]} ${y0 + Math.floor(i / 12)}`, ordered: true, from: 0 },
     platform: { label: 'Platform', col: ds.cols.platform, size: D.platforms.length, name: i => D.platforms[i] },
     device: { label: 'Device', col: ds.cols.device, size: D.devices.length, name: i => D.devices[i] },
-    country: { label: 'Country', col: ds.cols.country, size: D.countries.length, name: i => D.countries[i] },
-    rstart: { label: 'How it started', col: ds.cols.rstart, size: D.reasons.length, name: i => reasonName(D.reasons[i]) },
+    country: { label: 'Country', col: ds.cols.country, size: D.countries.length, name: i => countryName(D.countries[i]) },
+    rstart: { label: 'How it started', col: ds.cols.rstart, size: D.reasons.length, name: i => startName(D.reasons[i]) },
     rend: { label: 'How it ended', col: ds.cols.rend, size: D.reasons.length, name: i => reasonName(D.reasons[i]) },
     shuffle: { label: 'Shuffle', col: shuffle, size: 2, name: i => (i ? 'Shuffle on' : 'Shuffle off'), ordered: true, from: 0 },
     kind: { label: 'Type', col: kind, size: 3, name: i => KIND_NAMES[i] },
@@ -96,6 +96,10 @@ const REASONS = {
   'switched-to-video': 'Switched to video', 'switched-to-audio': 'Switched to audio', reconnect: 'Reconnected', persisted: 'Resumed',
 };
 export const reasonName = (r) => REASONS[r] || r;
+const STARTS = { trackdone: 'Previous track ended', fwdbtn: 'Skipped to it (next)', backbtn: 'Back button', endplay: 'After a stop', clickrow: 'Picked a track' };
+export const startName = (r) => STARTS[r] || REASONS[r] || r;
+const regionNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['en'], { type: 'region' }) : null;
+export const countryName = (c) => { if (!c || c === 'ZZ' || c === '??') return 'Unknown'; try { return regionNames?.of(c) || c; } catch { return c; } };
 
 // ---- filters ----
 // state.sets[dim] holds selected keys (OR within a dim, AND across dims).

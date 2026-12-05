@@ -13,7 +13,8 @@ const sv = (tag, attrs = {}, text) => {
   return e;
 };
 
-export const fmtInt = (x) => Math.round(x).toLocaleString('en-US');
+const NF = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+export const fmtInt = (x) => NF.format(Math.round(x));
 export function compact(x) {
   const a = Math.abs(x);
   if (a >= 1e6) return `${+(x / 1e6).toFixed(a >= 1e7 ? 0 : 1)}M`;
@@ -36,7 +37,7 @@ export function tip(evt, lines) {
   if (!tipEl) { tipEl = el('div', { class: 'tip', role: 'tooltip' }); document.body.append(tipEl); }
   if (!lines) { tipEl.style.display = 'none'; return; }
   tipEl.replaceChildren(...lines.map(([v, l], i) => {
-    const row = el('div', { class: i === 0 && !l ? 'tip-h' : 'tip-r' });
+    const row = el('div', { class: i === 0 && !l ? 'tt-h' : 'tt-r' });
     if (l) { row.append(el('b', {}, v), el('span', {}, l)); } else row.textContent = v;
     return row;
   }));
@@ -56,12 +57,13 @@ const inkClass = (step) => {
 
 // Grid heatmap: rows x cols of values, labels, click on a cell.
 export function heatmap(host, { rows, cols, colNames, values, fmt, tipLines, onCell, onRow, onCol, showValues = false, label, cornerLabel }) {
+  const fk = host.id;
   const max = Math.max(1, ...values.flat());
   const table = el('table', { class: 'heat' });
   const head = el('tr'); const corner = el('th', { scope: 'col' }); corner.append(el('span', { class: 'sr' }, cornerLabel || 'Row')); head.append(corner);
   const hdr = (text, cls, scope, fn, aria) => {
     const th = el('th', { class: cls, scope });
-    if (fn) { const b = el('button', { type: 'button', class: 'hbtn', 'aria-label': aria }, text); b.onclick = fn; th.append(b); } else th.textContent = text;
+    if (fn) { const b = el('button', { type: 'button', class: 'hbtn', 'aria-label': aria, 'data-fk': `${fk}:${scope}:${text}` }, text); b.onclick = fn; th.append(b); } else th.textContent = text;
     return th;
   };
   cols.forEach((c, j) => head.append(hdr(c, 'colh', 'col', onCol && (() => onCol(j)), `Filter by ${colNames ? colNames[j] : c}`)));
@@ -72,14 +74,16 @@ export function heatmap(host, { rows, cols, colNames, values, fmt, tipLines, onC
     tr.append(hdr(r, 'rowh', 'row', onRow && (() => onRow(i)), `Filter by ${r}`));
     cols.forEach((c, j) => {
       const v = values[i][j], t = v / max;
-      const td = el('td', { tabindex: i === 0 && j === 0 ? 0 : -1, 'aria-label': tipLines(i, j).map(x => x.filter(Boolean).join(' ')).join(', ') });
+      const td = el('td', { tabindex: i === 0 && j === 0 ? 0 : -1, 'data-fk': `${fk}:${i}:${j}` });
       td.dataset.r = i; td.dataset.c = j;
       const step = stepOf(t);
       td.className = `r${step}`;
       if (showValues && v) { td.textContent = fmt(v); td.classList.add(inkClass(step)); }
       td.addEventListener('pointermove', (e) => tip(e, tipLines(i, j)));
       td.addEventListener('pointerleave', () => tip(null, null));
-      td.addEventListener('focus', () => { const b = td.getBoundingClientRect(); tip({ clientX: b.right, clientY: b.bottom }, tipLines(i, j)); });
+      const readout = () => tipLines(i, j).map(x => x.filter(Boolean).join(' ')).join(', ');
+      td.setAttribute('aria-label', `${rows[i]}, ${colNames ? colNames[j] : cols[j]}`);
+      td.addEventListener('focus', () => { td.setAttribute('aria-label', readout()); const b = td.getBoundingClientRect(); tip({ clientX: b.right, clientY: b.bottom }, tipLines(i, j)); });
       td.addEventListener('blur', () => tip(null, null));
       if (onCell && v) { td.classList.add('click'); td.onclick = () => onCell(i, j); td.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onCell(i, j); } }; }
       tr.append(td);
@@ -106,7 +110,7 @@ export function barList(host, { items, onPick, tipLines, empty = 'Nothing here f
   const ol = el('ol', { class: 'bars' });
   items.forEach((it, i) => {
     const li = el('li', { class: it.active ? 'on' : null });
-    const btn = el('button', { type: 'button', 'aria-pressed': String(!!it.active), 'aria-label': `${it.name}${it.sub ? `, ${it.sub}` : ''}: ${it.valueText}. ${it.active ? 'Remove this filter' : 'Filter to this'}` });
+    const btn = el('button', { type: 'button', 'data-fk': `${host.id}:${it.key}`, 'aria-pressed': String(!!it.active), 'aria-label': `${it.name}${it.sub ? `, ${it.sub}` : ''}: ${it.valueText}. ${it.active ? 'Remove this filter' : 'Filter to this'}` });
     const rank = el('span', { class: 'rank' }, String(i + 1));
     const nm = el('span', { class: 'nm' });
     nm.append(el('span', { class: 'n1' }, it.name));
@@ -146,6 +150,15 @@ export function dataTable(host, { columns, rows }) {
   const hr = el('tr'); columns.forEach((c, i) => hr.append(el('th', { scope: 'col', class: i ? 'num' : null }, c)));
   const th = el('thead'); th.append(hr); t.append(th);
   const tb = el('tbody');
-  for (const r of rows) { const tr = el('tr'); r.forEach((x, i) => tr.append(el('td', { class: i ? 'num' : null }, String(x)))); tb.append(tr); }
+  for (const r of rows) {
+    const tr = el('tr');
+    r.forEach((x, i) => {
+      const td = el('td', { class: i ? 'num' : null });
+      if (x && typeof x === 'object') { const b = el('button', { type: 'button', class: 'tlink', title: x.title || null }, x.text); b.onclick = x.onClick; td.append(b); }
+      else td.textContent = String(x);
+      tr.append(td);
+    });
+    tb.append(tr);
+  }
   t.append(tb); host.replaceChildren(t);
 }

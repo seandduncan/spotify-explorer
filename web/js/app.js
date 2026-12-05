@@ -2,7 +2,7 @@ import { loadDataset, saveDataset, clearDataset } from './store.js';
 import { derive, mask, groupBy, ranked, summary, emptyFilters, civil, daysFrom, fmtDay, isoDay, parseIso, DOW, MONTHS, KIND_NAMES, hourName } from './data.js';
 import { el, tip, heatmap, barList, dataTable, fmtInt, compact, fmtDuration } from './charts.js';
 import { spectrogram } from './spectrogram.js';
-import { chart, resizeAll, tipHtml, esc, palette, ramp, TEST } from './viz.js';
+import { echarts, chart, resizeAll, tipHtml, esc, palette, ramp, TEST } from './viz.js';
 
 const $ = (id) => document.getElementById(id);
 const DEFAULT_TZ = 'America/New_York';
@@ -73,7 +73,7 @@ for (const id of ['prow', 'pcol', 'pn', 'pshare']) $(id).onchange = () => render
 
 // Table views render only when opened.
 for (const d of document.querySelectorAll('details.tbl')) d.addEventListener('toggle', () => { if (d.open) fillTable(d); });
-function fillTable(d) { const t = S.tables[d.dataset.for]; if (t) dataTable(d.querySelector('.tbl-body'), t); }
+function fillTable(d) { let t = S.tables[d.dataset.for]; if (typeof t === 'function') t = S.tables[d.dataset.for] = t(); if (t) dataTable(d.querySelector('.tbl-body'), t); }
 function setTable(key, t) { S.tables[key] = t; const d = document.querySelector(`details.tbl[data-for="${key}"]`); if (d?.open) fillTable(d); }
 
 // ---------- import ----------
@@ -121,7 +121,11 @@ function footer() {
   $('forget').classList.toggle('hide', !S.saved); $('saveNow').classList.toggle('hide', !!S.saved);
 }
 $('saveNow').onclick = () => remember(S.ds);
-$('forget').onclick = async () => { await clearDataset(); S.saved = false; history.replaceState(null, '', location.pathname); location.reload(); };
+$('forget').onclick = async () => {
+  const b = $('forget');
+  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Click again to remove it from this browser'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Remove it from this browser'; }, 5000); return; }
+  await clearDataset(); S.saved = false; history.replaceState(null, '', location.pathname); location.reload();
+};
 
 function start(ds) {
   S.ds = ds; searchIndex = null; S.colorOf.clear(); footer(); busy('Working out local times…');
@@ -141,7 +145,9 @@ function writeHash() {
   const k = [...f.kinds].sort().join(''); if (k !== '0') o.k = k;
   for (const [d, set] of Object.entries(f.sets)) if (set.size) o[d] = [...set].join('.');
   const h = new URLSearchParams(o).toString();
-  history.replaceState(null, '', h ? `#${h}` : location.pathname + location.search);
+  const url = h ? `#${h}` : location.pathname + location.search;
+  if ((location.hash || '') === (h ? `#${h}` : '')) return;
+  if (S.push) history.pushState(null, '', url); else history.replaceState(null, '', url);
 }
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1)); const f = emptyFilters();
@@ -153,9 +159,13 @@ function readHash() {
   }
   if (!f.kinds.size) f.kinds.add(0);
   if (f.from != null && f.to != null && f.from > f.to) [f.from, f.to] = [f.to, f.from];
+  if (f.from != null && f.from <= S.v.minDay) f.from = null;
+  if (f.to != null && f.to >= S.v.maxDay) f.to = null;
+  if ((f.from != null && f.from > S.v.maxDay) || (f.to != null && f.to < S.v.minDay)) { f.from = null; f.to = null; }
   S.f = f;
 }
-addEventListener('hashchange', () => { if (S.v) { readHash(); render(); } });
+addEventListener('hashchange', () => { if (S.v) { readHash(); render({ quiet: true }); } });
+addEventListener('popstate', () => { if (S.v) { readHash(); render({ quiet: true }); } });
 
 function toggle(dim, key, only = false) {
   const set = S.f.sets[dim] || (S.f.sets[dim] = new Set());
@@ -166,6 +176,7 @@ function setRange(a, b) {
   if (a != null && b != null && a > b) [a, b] = [b, a];
   if (a != null && S.v && a <= S.v.minDay) a = null;
   if (b != null && S.v && b >= S.v.maxDay) b = null;
+  if ((a != null && a > S.v.maxDay) || (b != null && b < S.v.minDay)) return;
   S.f.from = a; S.f.to = b; render();
 }
 
@@ -185,15 +196,45 @@ function span() {
   for (let j = 0; j < idx.length; j++) { const d = v.day[idx[j]]; if (d < lo) lo = d; if (d > hi) hi = d; }
   if (!idx.length) { lo = v.minDay; hi = v.maxDay; }
   const a = Math.max(v.minDay, S.f.from ?? lo), b = Math.min(v.maxDay, S.f.to ?? hi);
-  return a <= b ? [a, b] : [b, a];
+  return a <= b ? [a, b] : [v.minDay, v.maxDay];
 }
 
 // ---------- render ----------
-function render() {
+// Every user action goes through render(): it shows the click registered at once (the page dims), records the
+// change in history so Back undoes it, keeps keyboard focus on the same item, and says what changed.
+let pending = 0, lastFilters = null;
+function filterKey() { return JSON.stringify([S.f.from, S.f.to, [...S.f.kinds].sort(), Object.entries(S.f.sets).filter(([, x]) => x.size).map(([k, x]) => [k, [...x].sort()])]); }
+function render(opts = {}) {
+  if (!S.v) return;
+  S.pending = true;
+  $('dash').classList.add('dimmed');
+  const fk = document.activeElement?.dataset?.fk || (document.activeElement?.closest?.('#chips') ? 'chips' : null);
+  cancelAnimationFrame(pending);
+  pending = requestAnimationFrame(() => setTimeout(() => {
+    const before = lastFilters;
+    S.push = !opts.quiet && before != null;
+    renderNow();
+    S.push = false;
+    $('dash').classList.remove('dimmed');
+    S.pending = false;
+    const now = filterKey();
+    if (!opts.quiet && before != null && before !== now) {
+      const s = summary(S.v, S.idx, S.thr);
+      say(S.idx.length ? `${$('headline').textContent} ${fmtInt(s.rows)} streams.` : 'Nothing matches these filters.');
+    }
+    if (fk) {
+      const t = fk === 'chips' ? ($('chips').querySelector('button') || $('q')) : document.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
+      if (t) { t.tabIndex = 0; t.focus({ preventScroll: true }); }
+    }
+  }, 0));
+}
+function say(msg) { $('announce').textContent = ''; setTimeout(() => { $('announce').textContent = msg; }, 30); }
+function renderNow() {
   const v = S.v; if (!v) return;
-  writeHash();
   S.idx = mask(v, S.f);
   S.span = span();
+  writeHash();
+  lastFilters = filterKey();
   renderFilters(); renderHero(); renderSpectrogram();
   for (const k of ['artist', 'album', 'song']) renderTop(k);
   renderTaste(); renderWeek(); renderCalendar(); renderYearMonth(); renderDiscover(); renderTreemap(); renderPivot(); renderHabits();
@@ -204,7 +245,10 @@ function renderFilters() {
   const v = S.v, f = S.f;
   const years = []; for (let y = v.y1; y >= v.y0; y--) years.push([`y${y}`, String(y)]);
   let cur = f.from == null && f.to == null ? 'all' : '';
-  if (f.from != null) { const c = civil(f.from); if (c.m === 1 && c.d === 1 && (f.to ?? v.maxDay) === Math.min(v.maxDay, daysFrom(c.y, 12, 31))) cur = `y${c.y}`; }
+  if (f.from != null || f.to != null) {
+    const from = f.from ?? v.minDay, to = f.to ?? v.maxDay, c = civil(from), y = civil(to).y;
+    if (c.y === y && Math.max(v.minDay, daysFrom(y, 1, 1)) === from && Math.min(v.maxDay, daysFrom(y, 12, 31)) === to) cur = `y${y}`;
+  }
   if (f.to == null && f.from === v.maxDay - 364) cur = '365';
   if (f.to == null && f.from === v.maxDay - 89) cur = '90';
   seg($('presets'), [['all', 'All time'], ['365', 'Last 12 months'], ['90', 'Last 90 days'], ...years], cur, (p) => {
@@ -229,7 +273,7 @@ function renderFilters() {
   }
   const host = $('chips');
   host.replaceChildren(...chips.map(([text, off]) => {
-    const b = el('button', { type: 'button', class: 'chip', 'aria-label': `Remove filter ${text}` });
+    const b = el('button', { type: 'button', class: 'chip', title: text, 'aria-label': `Remove filter ${text}` });
     b.append(el('span', {}, text), el('span', { class: 'x', 'aria-hidden': 'true' }, '×'));
     b.onclick = off; return b;
   }));
@@ -260,11 +304,11 @@ function renderHero() {
   const range = monthYear(a) === monthYear(b) ? monthYear(a) : `${monthYear(a)} to ${monthYear(b)}`;
   $('headline').textContent = idx.length ? `${amount} of ${subject()}, ${range}.` : 'Nothing matches these filters.';
   // per-day totals for streak and busiest day
-  const per = new Map();
-  for (let j = 0; j < idx.length; j++) { const i = idx[j]; per.set(v.day[i], (per.get(v.day[i]) || 0) + v.ms[i]); }
-  let best = null, bestMs = 0, streak = 0, run = 0, prev = null, sEnd = null;
+  const per = new Map(), perPl = new Map();
+  for (let j = 0; j < idx.length; j++) { const i = idx[j]; per.set(v.day[i], (per.get(v.day[i]) || 0) + v.ms[i]); if (v.ms[i] >= S.thr) perPl.set(v.day[i], (perPl.get(v.day[i]) || 0) + 1); }
+  let best = null, bestMs = 0, bestVal = -1, streak = 0, run = 0, prev = null, sEnd = null;
   for (const d of [...per.keys()].sort((x, y) => x - y)) {
-    const ms = per.get(d); if (ms > bestMs) { bestMs = ms; best = d; }
+    const ms = per.get(d), val = isPlays() ? (perPl.get(d) || 0) : ms; if (val > bestVal) { bestVal = val; bestMs = ms; best = d; }
     run = prev != null && d === prev + 1 ? run + 1 : 1; prev = d;
     if (run > streak) { streak = run; sEnd = d; }
   }
@@ -272,12 +316,13 @@ function renderHero() {
   $('subline').textContent = idx.length
     ? `${isPlays() ? fmtDuration(s.ms) + ' listened' : fmtInt(s.plays) + ' ' + playsLabel()} across ${fmtInt(s.days)} of ${fmtInt(days)} days. On a day you listened, it came to ${fmtDuration(s.days ? s.ms / s.days : 0)}.`
     : 'Remove a filter or widen the dates.';
+  const pod = S.f.kinds.size === 1 && S.f.kinds.has(1), book = S.f.kinds.size === 1 && S.f.kinds.has(2);
   const stats = [
-    ['Artists', fmtInt(s.artists), `${fmtInt(s.albums)} albums`],
-    ['Songs', fmtInt(s.songs), s.songs ? `${(s.plays / s.songs).toFixed(1)} plays each on average` : ''],
+    [pod ? 'Shows' : book ? 'Books' : 'Artists', fmtInt(s.artists), pod || book ? '' : `${fmtInt(s.albums)} albums`],
+    [pod ? 'Episodes' : book ? 'Chapters' : 'Songs', fmtInt(s.songs), s.songs ? `${(s.plays / s.songs).toFixed(1)} plays each on average` : ''],
     ['Skipped', s.rows ? `${Math.round((s.skips / s.rows) * 100)}%` : '–', 'of streams ended with Next'],
     ['Longest streak', streak ? `${fmtInt(streak)} ${streak === 1 ? 'day' : 'days'}` : '–', streak > 1 ? `ending ${fmtDay(sEnd)}` : ''],
-    ['Biggest day', best != null ? fmtDuration(bestMs) : '–', best != null ? fmtDay(best) : ''],
+    ['Biggest day', best != null ? (isPlays() ? `${fmtInt(bestVal)} plays` : fmtDuration(bestMs)) : '–', best != null ? fmtDay(best) : ''],
   ];
   $('stats').replaceChildren(...stats.map(([t, d, sub]) => {
     const div = el('div'); const dd = el('dd', {}, d); if (sub) dd.append(el('small', {}, sub));
@@ -292,6 +337,11 @@ function renderSpectrogram() {
     onRange: (x, y) => setRange(Math.max(x, S.v.minDay), Math.min(y, S.v.maxDay)),
     onHour: (h) => toggle('hour', h), tip, tipLines: tipFor,
     announce: (msg) => { $('announce').textContent = msg; },
+    onLayout: ({ perCol, height }) => {
+      const n = Math.round(perCol);
+      $('spechint').textContent = `Each column is ${n > 1 ? `${n} days` : 'a day'} and each row an hour, in ${S.tz.replace(/_/g, ' ')} time. Stronger color means more listening; the bars underneath are each column's total. Drag across to zoom in. Tap or hover to read a value.`;
+      $('spectrogram').style.minHeight = `${height}px`;
+    },
   });
   setTable('spectrogram', t);
 }
@@ -361,7 +411,26 @@ const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValu
 // Values for charts in readable units: hours (or minutes for small totals), or plays.
 function unitFor(maxMs) {
   if (isPlays()) return { div: 1, fmt: (x) => compact(x), name: 'plays' };
-  return maxMs >= 5 * 3.6e6 ? { div: 3.6e6, fmt: (x) => `${compact(x)} h`, name: 'hours' } : { div: 60000, fmt: (x) => `${compact(x)} min`, name: 'minutes' };
+  return maxMs >= 5 * 3.6e6
+    ? { div: 3.6e6, fmt: (x) => (x > 0 && x < 1 ? '<1 h' : `${compact(x)} h`), name: 'hours' }
+    : { div: 60000, fmt: (x) => (x > 0 && x < 1 ? '<1 min' : `${compact(x)} min`), name: 'minutes' };
+}
+// Category-axis labels: years on January when the axis is monthly, months on the 1st when it is daily or weekly.
+function timeLabels(list, g) {
+  const show = list.map((x) => { const c = civil(x.a); return g === 'month' ? c.m === 1 : g === 'week' ? c.d <= 7 : c.d === 1; });
+  if (show.filter(Boolean).length < 2) return { interval: 'auto', formatter: (s) => s.replace('Week of ', '') };
+  return {
+    interval: (i) => show[i],
+    formatter: (_, i) => { const c = civil(list[i].a); return g === 'month' || c.m === 1 ? String(c.y) : MONTHS[c.m - 1]; },
+  };
+}
+// A small two-ended scale for heatmaps (ECharts continuous visualMap).
+function heatScale(max, fmt, extra = {}) {
+  return {
+    type: 'continuous', min: 0, max: Math.max(1e-9, max), show: true, orient: 'horizontal', calculable: false, itemWidth: 10, itemHeight: 120,
+    text: [fmt(max), 'Less'], textGap: 8, textStyle: { color: cssVar('--ink-2'), fontSize: 12 },
+    inRange: { color: ramp().slice(1) }, outOfRange: { color: [cssVar('--cell-empty')] }, ...extra,
+  };
 }
 
 function renderTaste() {
@@ -384,12 +453,16 @@ function renderTaste() {
   const norm = (arr) => [...arr].map((x, k) => (share ? (total[k] ? (x / total[k]) * 100 : 0) : x / u.div));
   const slots = slotsFor(top), pal = palette();
   const ss = top.map((k, i) => ({ name: ad.name(k), key: k, slot: slots.get(k), data: norm(series[i]) }));
-  const fmtY = share ? (x) => `${Math.round(x)}%` : u.fmt;
-  chart($('taste'), {
-    legend: { type: 'scroll', top: 0, left: 0, right: 0, data: ss.map(s => s.name) },
+  const fmtY = share ? (x) => (x > 0 && x < 1 ? '<1%' : `${Math.round(x)}%`) : u.fmt;
+  const host = $('taste');
+  host.setAttribute('role', 'img');
+  host.setAttribute('aria-label', top.length ? `Stacked area chart of your top artists over time: ${ss.map(x => x.name).join(', ')}. The table below has the numbers.` : 'No listening in this selection.');
+  chart(host, {
+    aria: { enabled: false },
+    legend: { type: 'scroll', top: 0, left: 0, right: 0, data: ss.map(s => s.name), pageIconSize: 14 },
     grid: { top: 40, left: 8, right: 16, bottom: 8, containLabel: true },
     tooltip: {
-      trigger: 'axis', axisPointer: { type: 'line', lineStyle: { color: cssVar('--ink-2') } },
+      trigger: 'axis', axisPointer: { type: 'line', lineStyle: { color: cssVar('--ink-2'), type: 'solid', width: 1 } },
       formatter: (ps) => {
         const k = ps[0].dataIndex, rows = [...ps].sort((x, y) => y.value - x.value).filter(p => p.value > 0);
         let inTop = 0; for (const s of series) inTop += s[k];
@@ -398,33 +471,39 @@ function renderTaste() {
           + `<div class="tt-r"><span class="tt-k c9"></span><b>${esc(share ? fmtY(total[k] ? (rest / total[k]) * 100 : 0) : fmtY(rest / u.div))}</b> <span>everyone else</span></div>`;
       },
     },
-    xAxis: { type: 'category', data: list.map(x => x.label), boundaryGap: false, axisLabel: { hideOverlap: true, formatter: (s) => s.replace('Week of ', '') } },
+    xAxis: { type: 'category', data: list.map(x => x.label), boundaryGap: false, axisLabel: timeLabels(list, g), axisTick: { show: false } },
     yAxis: { type: 'value', axisLabel: { formatter: fmtY } },
     series: ss.map(s => ({
-      name: s.name, type: 'line', stack: 'all', symbol: 'none', smooth: 0.2, data: s.data,
-      lineStyle: { width: 1, color: cssVar('--surface') },
-      areaStyle: { color: pal[s.slot - 1], opacity: 1 }, itemStyle: { color: pal[s.slot - 1] },
+      name: s.name, type: 'line', stack: 'all', symbol: 'none', data: s.data,
+      lineStyle: { width: 1, color: cssVar('--page') },
+      areaStyle: { color: pal[s.slot - 1], opacity: 0.88 }, itemStyle: { color: pal[s.slot - 1] },
       emphasis: { focus: 'series' }, triggerLineEvent: true,
     })),
   }, { click: (p) => { const s = ss[p.seriesIndex]; if (s) toggle('artist', s.key); } });
-  setTable('taste', { columns: [g === 'day' ? 'Day' : g === 'week' ? 'Week' : 'Month', ...ss.map(s => s.name), 'Everyone else'], rows: list.map((x, k) => { let t = 0; for (const s of series) t += s[k]; return [x.label, ...ss.map(s => fmtY(s.data[k])), share ? fmtY(total[k] ? ((total[k] - t) / total[k]) * 100 : 0) : fmtY((total[k] - t) / u.div)]; }) });
+  setTable('taste', () => ({
+    columns: [g === 'day' ? 'Day' : g === 'week' ? 'Week' : 'Month', ...ss.map(s => s.name), 'Everyone else'],
+    rows: list.map((x, k) => { let t = 0; for (const s of series) t += s[k]; return [{ text: x.label, onClick: () => setRange(Math.max(x.a, v.minDay), Math.min(x.b, v.maxDay)), title: 'Zoom to this period' }, ...ss.map(s => fmtY(s.data[k])), share ? fmtY(total[k] ? ((total[k] - t) / total[k]) * 100 : 0) : fmtY((total[k] - t) / u.div)]; }),
+  }));
 }
 
 function renderWeek() {
   const v = S.v, idx = S.idx;
   const ms = new Float64Array(168), pl = new Uint32Array(168);
   for (let j = 0; j < idx.length; j++) { const i = idx[j], k = v.dow[i] * 24 + v.hour[i]; ms[k] += v.ms[i]; if (v.ms[i] >= S.thr) pl[k]++; }
-  const data = []; let max = 1;
-  for (let d = 0; d < 7; d++) for (let h = 0; h < 24; h++) { const x = valOf(ms[d * 24 + h], pl[d * 24 + h]); data.push([h, d, x]); if (x > max) max = x; }
-  chart($('week'), {
-    grid: { top: 8, left: 8, right: 8, bottom: 8, containLabel: true },
+  const data = []; let max = 0;
+  for (let d = 0; d < 7; d++) for (let h = 0; h < 24; h++) { const x = valOf(ms[d * 24 + h], pl[d * 24 + h]); data.push([h, d, x > 0 ? x : -1]); if (x > max) max = x; }
+  const host = $('week');
+  host.setAttribute('role', 'img'); host.setAttribute('aria-label', 'Heatmap of listening by day of week and hour. The table below has the numbers.');
+  chart(host, {
+    aria: { enabled: false },
+    grid: { top: 8, left: 8, right: 8, bottom: 44, containLabel: true },
     tooltip: { formatter: (p) => tipHtml(tipFor(`${DOW[p.value[1]]}, ${hourName(p.value[0])}`, ms[p.value[1] * 24 + p.value[0]], pl[p.value[1] * 24 + p.value[0]], [['Click to filter by this hour and day']])) },
-    xAxis: { type: 'category', data: Array.from({ length: 24 }, (_, h) => hourName(h).replace(' ', '').toLowerCase()), axisLabel: { interval: 2 }, axisTick: { show: false } },
-    yAxis: { type: 'category', data: DOW, inverse: true },
-    visualMap: { show: false, min: 0, max, inRange: { color: ramp() } },
+    xAxis: { type: 'category', data: Array.from({ length: 24 }, (_, h) => hourName(h).replace(' ', '').toLowerCase()), axisLabel: { interval: 2, fontSize: 12 }, axisTick: { show: false }, axisLine: { show: false } },
+    yAxis: { type: 'category', data: DOW, inverse: true, axisLabel: { fontSize: 12 } },
+    visualMap: heatScale(max, (x) => valText(isPlays() ? 0 : x, isPlays() ? x : 0), { left: 'center', bottom: 0, min: 1e-9 }),
     series: [{ type: 'heatmap', data, itemStyle: { borderColor: cssVar('--page'), borderWidth: 2, borderRadius: 3 }, emphasis: { itemStyle: { borderColor: cssVar('--ink') } } }],
-  }, { click: (p) => { S.f.sets.dow = new Set([p.value[1]]); S.f.sets.hour = new Set([p.value[0]]); render(); } });
-  setTable('week', { columns: ['Day', ...Array.from({ length: 24 }, (_, h) => hourName(h))], rows: DOW.map((d, i) => [d, ...Array.from({ length: 24 }, (_, h) => shortVal(valOf(ms[i * 24 + h], pl[i * 24 + h])))]) });
+  }, { click: (p) => { if (p.value[2] <= 0) return; (S.f.sets.dow ||= new Set()).add(p.value[1]); (S.f.sets.hour ||= new Set()).add(p.value[0]); render(); } });
+  setTable('week', () => ({ columns: ['Day', ...Array.from({ length: 24 }, (_, h) => hourName(h))], rows: DOW.map((d, i) => [{ text: d, onClick: () => toggle('dow', i), title: `Filter by ${d}` }, ...Array.from({ length: 24 }, (_, h) => shortVal(valOf(ms[i * 24 + h], pl[i * 24 + h])))]) }));
 }
 
 function renderCalendar() {
@@ -437,25 +516,28 @@ function renderCalendar() {
   const y = S.calYear, d0 = daysFrom(y, 1, 1), d1 = daysFrom(y, 12, 31);
   const ms = new Float64Array(d1 - d0 + 1), pl = new Uint32Array(d1 - d0 + 1);
   for (let j = 0; j < idx.length; j++) { const i = idx[j], d = v.day[i]; if (d < d0 || d > d1) continue; ms[d - d0] += v.ms[i]; if (v.ms[i] >= S.thr) pl[d - d0]++; }
-  let max = 1; const data = [];
+  let max = 0; const data = [];
   for (let d = d0; d <= d1; d++) { const x = valOf(ms[d - d0], pl[d - d0]); if (x > max) max = x; if (x > 0) data.push([isoDay(d), x]); }
-  const w = $('calendar').clientWidth || 600;
-  const cell = Math.max(8, Math.min(18, Math.floor((w - 50) / 54)));
-  $('calendar').style.height = `${cell * 7 + 50}px`;
+  const host = $('calendar');
+  const w = host.clientWidth || 600;
+  const cell = Math.max(10, Math.min(24, Math.floor((w - 50) / 54)));
+  host.style.height = `${cell * 7 + 84}px`;
+  host.setAttribute('role', 'img'); host.setAttribute('aria-label', `Calendar of ${y}, one square per day. The table below lists each day.`);
   const longDay = (d) => new Date(Date.UTC(1970, 0, 1 + d)).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-  chart($('calendar'), {
+  chart(host, {
+    aria: { enabled: false },
     tooltip: { formatter: (p) => { const d = parseIso(p.value[0]); return tipHtml(tipFor(longDay(d), ms[d - d0], pl[d - d0], [['Click to zoom to this day']])); } },
-    visualMap: { show: false, min: 0, max, inRange: { color: ramp() } },
+    visualMap: heatScale(max, (x) => valText(isPlays() ? 0 : x, isPlays() ? x : 0), { left: 34, bottom: 0, min: 1e-9 }),
     calendar: {
       range: String(y), left: 34, right: 8, top: 24, cellSize: [cell, cell], orient: 'horizontal',
       itemStyle: { color: cssVar('--cell-empty'), borderColor: cssVar('--page'), borderWidth: 2 },
       splitLine: { show: false }, yearLabel: { show: false },
-      dayLabel: { firstDay: 1, nameMap: ['S', 'M', 'T', 'W', 'T', 'F', 'S'], color: cssVar('--ink-2'), fontSize: 11 },
-      monthLabel: { color: cssVar('--ink-2'), fontSize: 11 },
+      dayLabel: { firstDay: 1, nameMap: ['S', 'M', 'T', 'W', 'T', 'F', 'S'], color: cssVar('--ink-2'), fontSize: 12 },
+      monthLabel: { color: cssVar('--ink-2'), fontSize: 12 },
     },
     series: [{ type: 'heatmap', coordinateSystem: 'calendar', data }],
   }, { click: (p) => { const d = parseIso(p.value[0]); setRange(d, d); } });
-  setTable('calendar', { columns: ['Day', isPlays() ? 'Plays' : 'Time'], rows: data.map(([d, x]) => [fmtDay(parseIso(d)), shortVal(x)]) });
+  setTable('calendar', () => ({ columns: ['Day', isPlays() ? 'Plays' : 'Time'], rows: data.map(([d, x]) => [{ text: fmtDay(parseIso(d)), onClick: () => setRange(parseIso(d), parseIso(d)), title: 'Zoom to this day' }, valText(isPlays() ? 0 : x, isPlays() ? x : 0)]) }));
 }
 
 function renderYearMonth() {
@@ -477,22 +559,29 @@ function renderDiscover() {
   const v = S.v, idx = S.idx, [a, b] = S.span, ad = v.dims.artist;
   const seen = new Uint8Array(ad.size), msBy = new Float64Array(ad.size), plBy = new Uint32Array(ad.size);
   for (let j = 0; j < idx.length; j++) { const i = idx[j], k = ad.col[i]; seen[k] = 1; msBy[k] += v.ms[i]; if (v.ms[i] >= S.thr) plBy[k]++; }
-  const ca = civil(a), cb = civil(b), m0 = ca.y * 12 + ca.m - 1, m1 = cb.y * 12 + cb.m - 1;
-  const count = new Uint32Array(m1 - m0 + 1), finds = [];
+  // The export's first month is left out: every artist is "new" then.
+  const c0 = civil(v.minDay), firstMonth = c0.y * 12 + c0.m - 1;
+  const ca = civil(a), cb = civil(b), m0 = Math.max(firstMonth + 1, ca.y * 12 + ca.m - 1), m1 = cb.y * 12 + cb.m - 1;
+  const count = new Uint32Array(Math.max(0, m1 - m0 + 1)), finds = [];
   for (let k = 0; k < ad.size; k++) {
     if (!seen[k]) continue;
     const f = v.artistFirst[k]; if (f < a || f > b) continue;
-    const c = civil(f); count[c.y * 12 + c.m - 1 - m0]++; finds.push(k);
+    const c = civil(f), m = c.y * 12 + c.m - 1;
+    if (m >= m0 && m <= m1) count[m - m0]++;
+    finds.push(k);
   }
-  const labels = Array.from({ length: count.length }, (_, i) => `${MONTHS[(m0 + i) % 12]} ${Math.floor((m0 + i) / 12)}`);
-  chart($('discover'), {
+  const months = Array.from({ length: count.length }, (_, i) => { const m = m0 + i, y = Math.floor(m / 12), mo = (m % 12) + 1; return { a: daysFrom(y, mo, 1), b: daysFrom(mo === 12 ? y + 1 : y, mo === 12 ? 1 : mo + 1, 1) - 1, label: `${MONTHS[mo - 1]} ${y}` }; });
+  const host = $('discover');
+  host.setAttribute('role', 'img'); host.setAttribute('aria-label', 'Bar chart of new artists per month. The table below has the numbers.');
+  chart(host, {
+    aria: { enabled: false },
     grid: { top: 16, left: 8, right: 12, bottom: 8, containLabel: true },
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: (ps) => tipHtml([[labels[ps[0].dataIndex]], [fmtInt(ps[0].value), ps[0].value === 1 ? 'new artist' : 'new artists'], ['Click to zoom to this month']]) },
-    xAxis: { type: 'category', data: labels, axisLabel: { hideOverlap: true } },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: (ps) => tipHtml([[months[ps[0].dataIndex].label], [fmtInt(ps[0].value), ps[0].value === 1 ? 'new artist' : 'new artists'], ['Click to zoom to this month']]) },
+    xAxis: { type: 'category', data: months.map(m => m.label), axisLabel: timeLabels(months, 'month'), axisTick: { show: false } },
     yAxis: { type: 'value', minInterval: 1 },
     series: [{ type: 'bar', data: [...count], barMaxWidth: 24, itemStyle: { color: cssVar('--series'), borderRadius: [4, 4, 0, 0] } }],
-  }, { click: (p) => { const m = m0 + p.dataIndex, y = Math.floor(m / 12), mo = (m % 12) + 1; setRange(daysFrom(y, mo, 1), daysFrom(mo === 12 ? y + 1 : y, mo === 12 ? 1 : mo + 1, 1) - 1); } });
-  setTable('discover', { columns: ['Month', 'New artists'], rows: labels.map((l, i) => [l, fmtInt(count[i])]) });
+  }, { click: (p) => { const m = months[p.dataIndex]; setRange(Math.max(m.a, v.minDay), Math.min(m.b, v.maxDay)); } });
+  setTable('discover', () => ({ columns: ['Month', 'New artists'], rows: months.map((m, i) => [{ text: m.label, onClick: () => setRange(Math.max(m.a, v.minDay), Math.min(m.b, v.maxDay)), title: 'Zoom to this month' }, fmtInt(count[i])]) }));
   finds.sort((x, y) => valOf(msBy[y], plBy[y]) - valOf(msBy[x], plBy[x]));
   const set = S.f.sets.artist;
   barList($('l-finds'), {
@@ -503,40 +592,60 @@ function renderDiscover() {
 }
 
 function renderTreemap() {
-  const v = S.v, idx = S.idx, D = S.ds.dims, tc = S.ds.trackCols;
-  const ad = v.dims.artist, ald = v.dims.album, sd = v.dims.song;
-  const ga = groupBy(v, idx, ad.col, ad.size, S.thr), gal = groupBy(v, idx, ald.col, ald.size, S.thr), gs = groupBy(v, idx, sd.col, sd.size, S.thr);
-  const topA = ranked(ga, S.metric).slice(0, 40);
-  const want = new Set(topA);
-  const albumsOf = new Map(), songsOf = new Map();
-  for (let k = 0; k < ald.size; k++) if (gal.any[k] && want.has(tc.albumArtist[k])) { const a = tc.albumArtist[k]; (albumsOf.get(a) || albumsOf.set(a, []).get(a)).push(k); }
-  // A song sits under the first album it was seen on.
-  const songAlbum = new Map();
-  for (let t = 0; t < tc.song.length; t++) { const s = tc.song[t]; if (gs.any[s] && want.has(tc.artist[t]) && !songAlbum.has(s)) songAlbum.set(s, tc.album[t]); }
-  for (const [s, al] of songAlbum) (songsOf.get(al) || songsOf.set(al, []).get(al)).push(s);
-  const val = (g, k) => valOf(g.ms[k], g.plays[k]);
-  const data = topA.map(a => ({
-    name: ad.name(a), value: val(ga, a), dim: 'artist', key: a,
-    children: (albumsOf.get(a) || []).sort((x, y) => val(gal, y) - val(gal, x)).slice(0, 15).map(al => ({
-      name: D.albums[al], value: val(gal, al), dim: 'album', key: al,
-      children: (songsOf.get(al) || []).sort((x, y) => val(gs, y) - val(gs, x)).slice(0, 15).map(s => ({ name: D.songs[s], value: val(gs, s), dim: 'song', key: s })),
-    })),
-  }));
-  chart($('treemap'), {
-    tooltip: { formatter: (p) => { const d = p.data; if (!d || d.key == null) return ''; const g = d.dim === 'artist' ? ga : d.dim === 'album' ? gal : gs; return tipHtml(tipFor(p.treePathInfo.slice(1).map(x => x.name).join(' / '), g.ms[d.key], g.plays[d.key], [[d.dim === 'song' ? 'Click to filter by this song' : 'Click to look inside']])); } },
+  const v = S.v, idx = S.idx, D = S.ds.dims, tc = S.ds.trackCols, T = S.ds.cols.track;
+  const ad = v.dims.artist;
+  const plays = isPlays();
+  // artist -> album -> song, built from the filtered plays themselves so children always add up to their parent
+  const tree = new Map();
+  for (let j = 0; j < idx.length; j++) {
+    const i = idx[j], t = T[i], x = plays ? (v.ms[i] >= S.thr ? 1 : 0) : v.ms[i];
+    const ar = tc.artist[t], al = tc.album[t], so = tc.song[t];
+    let A = tree.get(ar); if (!A) tree.set(ar, A = { ms: 0, pl: 0, albums: new Map() });
+    let B = A.albums.get(al); if (!B) A.albums.set(al, B = { ms: 0, pl: 0, songs: new Map() });
+    let C = B.songs.get(so); if (!C) B.songs.set(so, C = { ms: 0, pl: 0 });
+    for (const n of [A, B, C]) { n.ms += v.ms[i]; if (v.ms[i] >= S.thr) n.pl++; }
+  }
+  const val = (n) => (plays ? n.pl : n.ms);
+  const topA = [...tree.entries()].sort((x, y) => val(y[1]) - val(x[1])).slice(0, 40);
+  const pal = palette(), other = cssVar('--other');
+  const rest = (list, cut, label) => { const r = list.slice(cut); if (!r.length) return []; const ms = r.reduce((s, x) => s + x[1].ms, 0), pl = r.reduce((s, x) => s + x[1].pl, 0); return [{ name: `${r.length} more ${label}`, value: plays ? pl : ms, ms, pl, dim: 'rest' }]; };
+  const data = topA.map(([ar, A]) => {
+    const albums = [...A.albums.entries()].sort((x, y) => val(y[1]) - val(x[1]));
+    return {
+      name: ad.name(ar), value: val(A), ms: A.ms, pl: A.pl, dim: 'artist', key: ar,
+      itemStyle: { color: S.colorOf.has(ar) ? pal[S.colorOf.get(ar) - 1] : other },
+      children: [...albums.slice(0, 12).map(([al, B]) => {
+        const songs = [...B.songs.entries()].sort((x, y) => val(y[1]) - val(x[1]));
+        return { name: D.albums[al], value: val(B), ms: B.ms, pl: B.pl, dim: 'album', key: al,
+          children: [...songs.slice(0, 15).map(([so, C]) => ({ name: D.songs[so], value: val(C), ms: C.ms, pl: C.pl, dim: 'song', key: so })), ...rest(songs, 15, 'songs')] };
+      }), ...rest(albums, 12, 'albums')],
+    };
+  });
+  const host = $('treemap');
+  host.setAttribute('role', 'img'); host.setAttribute('aria-label', 'Treemap of your top artists, their albums and songs, sized by listening. The table below lists them.');
+  chart(host, {
+    aria: { enabled: false },
+    tooltip: { formatter: (p) => { const d = p.data; if (!d || d.ms == null) return ''; return tipHtml(tipFor(p.treePathInfo.slice(1).map(x => x.name).join(' / '), d.ms, d.pl, [[d.dim === 'song' ? 'Click to filter by this song' : d.dim === 'rest' ? '' : 'Click to look inside']].filter(x => x[0]))); } },
     series: [{
-      type: 'treemap', data, top: 34, left: 0, right: 0, bottom: 0, roam: false, nodeClick: 'zoomToNode', leafDepth: 1, squareRatio: 1.2,
-      breadcrumb: { show: true, top: 0, left: 0, height: 26, emptyItemWidth: 20, itemStyle: { color: cssVar('--surface-2'), borderColor: cssVar('--line'), textStyle: { color: cssVar('--ink') } } },
-      label: { show: true, formatter: '{b}', color: '#ffffff', fontSize: 13, overflow: 'truncate', textShadowColor: 'rgba(0,0,0,0.5)', textShadowBlur: 3 },
-      upperLabel: { show: true, height: 24, color: '#ffffff', textShadowColor: 'rgba(0,0,0,0.5)', textShadowBlur: 3 },
+      type: 'treemap', name: 'All artists', data, top: 34, left: 0, right: 0, bottom: 0, roam: false, nodeClick: 'zoomToNode', leafDepth: 1, squareRatio: 1.2, drillDownIcon: '',
+      breadcrumb: { show: true, top: 0, left: 0, height: 28, emptyItemWidth: 0, itemStyle: { color: cssVar('--surface-2'), borderColor: cssVar('--line'), textStyle: { color: cssVar('--ink'), fontSize: 13 } } },
+      label: { show: true, formatter: '{b}', color: '#ffffff', fontSize: 13, overflow: 'truncate', textShadowColor: 'rgba(0,0,0,0.6)', textShadowBlur: 4 },
+      upperLabel: { show: true, height: 24, color: '#ffffff', textShadowColor: 'rgba(0,0,0,0.6)', textShadowBlur: 4 },
       itemStyle: { borderColor: cssVar('--page'), borderWidth: 2, gapWidth: 2 },
       levels: [
-        { itemStyle: { borderWidth: 0, gapWidth: 3 }, color: [cssVar('--ramp-3'), cssVar('--ramp-4'), cssVar('--ramp-5'), cssVar('--ramp-2')], colorMappingBy: 'index' },
-        { itemStyle: { gapWidth: 2 }, colorSaturation: [0.35, 0.6] },
+        { itemStyle: { borderWidth: 0, gapWidth: 3 } },
+        { itemStyle: { gapWidth: 2 }, colorSaturation: [0.35, 0.55] },
         { itemStyle: { gapWidth: 1 }, colorSaturation: [0.3, 0.5] },
       ],
     }],
   }, { click: (p) => { if (p.data?.dim === 'song') toggle('song', p.data.key); } });
+  setTable('treemap', () => {
+    const rows = [];
+    for (const [ar, A] of topA.slice(0, 25)) for (const [al, B] of [...A.albums.entries()].sort((x, y) => val(y[1]) - val(x[1])).slice(0, 5)) {
+      rows.push([{ text: ad.name(ar), onClick: () => toggle('artist', ar), title: 'Filter by this artist' }, { text: D.albums[al], onClick: () => toggle('album', al), title: 'Filter by this album' }, valText(B.ms, B.pl)]);
+    }
+    return { columns: ['Artist', 'Album', isPlays() ? 'Plays' : 'Time'], rows };
+  });
 }
 
 function renderPivot() {
@@ -654,7 +763,8 @@ new ResizeObserver(([e]) => document.documentElement.style.setProperty('--toph',
 })();
 // Test hook (only with ?test): access to state for the test suite.
 if (TEST) window.__LHE = {
-  S, render, setRange, toggle,
+  S, render: renderNow, schedule: render, setRange, toggle,
+  option: (id) => echarts.getInstanceByDom(document.getElementById(id))?.getOption(),
   // Numbers from the app's own engine, for the test suite's data checks.
   stats() {
     const v = S.v, idx = S.idx, s = summary(v, idx, S.thr), ad = v.dims.artist;

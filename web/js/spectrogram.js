@@ -15,7 +15,7 @@ function lut() {
   return out;
 }
 
-export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange, onHour, tipLines, tip, announce }) {
+export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange, onHour, tipLines, tip, announce, onLayout }) {
   const W = Math.max(300, host.clientWidth);
   const narrow = W < 640;
   const L = narrow ? 34 : 46, R = 6, rowH = narrow ? 6 : 8, H1 = rowH * 24, GAP = 8, H2 = narrow ? 40 : 56, AX = 22;
@@ -47,8 +47,10 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
   cv.style.width = `${W}px`; cv.style.height = `${H}px`;
   cv.tabIndex = 0;
-  cv.setAttribute('role', 'img');
-  cv.setAttribute('aria-label', `Listening by day and hour, ${fmtDay(a)} to ${fmtDay(b)}. Use the left and right arrow keys to move through the days, and Enter to zoom in.`);
+  cv.setAttribute('role', 'application');
+  cv.setAttribute('aria-roledescription', 'day by hour chart');
+  const perCol = days / ncol;
+  cv.setAttribute('aria-label', `Listening by day and hour, ${fmtDay(a)} to ${fmtDay(b)}${perCol > 1.05 ? `, about ${Math.round(perCol)} days per column` : ''}. Left and right arrows move through the days, up and down through the hours, Shift with an arrow selects a range, Home and End jump to the ends, Enter zooms in.`);
   const ctx = cv.getContext('2d');
   ctx.scale(dpr, dpr);
 
@@ -65,7 +67,7 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
   ctx.drawImage(off, L, 0, pw, H1);
 
   const ink2 = css('--ink-2'), grid = css('--line'), bar = css('--series'), font = css('--font-num') || 'sans-serif';
-  ctx.font = `500 11px ${font}`;
+  ctx.font = `500 12px ${font}`;
   ctx.fillStyle = ink2; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
   for (const h of [0, 6, 12, 18]) ctx.fillText(hourName(h).replace(' ', '').toLowerCase(), L - 6, h * rowH + rowH / 2);
   // totals strip
@@ -115,10 +117,10 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
     }
     return tipLines(`${range}, ${hourName(h)}`, cellMs[c * 24 + h], cellPl[c * 24 + h]);
   };
-  let drag = null, moved = false;
+  let drag = null, moved = false, x0 = 0;
   cv.addEventListener('pointermove', (e) => {
     const c = colAt(e);
-    if (drag != null) { if (c !== drag) moved = true; place(sel, Math.min(drag, c), Math.max(drag, c)); }
+    if (drag != null) { if (Math.abs(e.clientX - x0) >= 8) moved = true; if (moved) place(sel, Math.min(drag, c), Math.max(drag, c)); }
     place(cur, c, c);
     tip(e, info(c, rowAt(e)));
   });
@@ -126,35 +128,49 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
   cv.addEventListener('pointerdown', (e) => {
     const r = cv.getBoundingClientRect();
     if (e.clientX - r.left < L) { const h = rowAt(e); if (h >= 0) onHour(h); return; }
-    drag = colAt(e); moved = false; cv.setPointerCapture(e.pointerId);
+    drag = colAt(e); moved = false; x0 = e.clientX; cv.setPointerCapture(e.pointerId);
   });
   cv.addEventListener('pointerup', (e) => {
     if (drag == null) return;
     const c = colAt(e), c0 = Math.min(drag, c), c1 = Math.max(drag, c);
-    drag = null; sel.style.display = 'none'; tip(null, null);
-    const x = colDays(c0)[0], y = colDays(c1)[1];
-    if (moved || x !== y) onRange(x, y);
+    drag = null; sel.style.display = 'none';
+    if (!moved) { place(cur, c, c); tip(e, info(c, rowAt(e))); return; } // a tap or click only reads the value
+    tip(null, null);
+    onRange(colDays(c0)[0], colDays(c1)[1]);
   });
-  // keyboard
-  let kc = ncol - 1;
+  // keyboard: arrows move (Shift extends a selection), Up/Down pick the hour, Home/End/PageUp/PageDown jump, Enter zooms
+  let kc = ncol - 1, kh = -1, anchor = null;
+  const show = () => {
+    if (anchor != null) place(sel, Math.min(anchor, kc), Math.max(anchor, kc)); else sel.style.display = 'none';
+    place(cur, kc, kc);
+    const lines = anchor != null && anchor !== kc
+      ? (() => { const c0 = Math.min(anchor, kc), c1 = Math.max(anchor, kc); return [[`Selected ${fmtDay(colDays(c0)[0])} to ${fmtDay(colDays(c1)[1])}`], ['Press Enter to zoom in']]; })()
+      : info(kc, kh);
+    announce(lines.map(l => l.filter(Boolean).join(' ')).join(', '));
+    const r = cv.getBoundingClientRect();
+    tip({ clientX: r.left + L + (kc + 0.5) * cw, clientY: r.top + (kh < 0 ? H1 : kh * rowH + rowH) }, lines);
+  };
   cv.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    const step = { ArrowLeft: -1, ArrowRight: 1, PageUp: -30, PageDown: 30, Home: -1e9, End: 1e9 }[e.key];
+    if (step != null) {
       e.preventDefault();
-      kc = Math.max(0, Math.min(ncol - 1, kc + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1)));
-      place(cur, kc, kc);
-      const lines = info(kc, -1);
-      announce(lines.map(l => l.filter(Boolean).join(' ')).join(', '));
-      const r = cv.getBoundingClientRect();
-      tip({ clientX: r.left + L + (kc + 0.5) * cw, clientY: r.top + H1 }, lines);
+      if (e.shiftKey) { if (anchor == null) anchor = kc; } else anchor = null;
+      kc = Math.max(0, Math.min(ncol - 1, kc + step));
+      show();
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault(); kh = Math.max(-1, Math.min(23, kh + (e.key === 'ArrowUp' ? -1 : 1))); show();
     } else if (e.key === 'Enter') {
-      const [x, y] = colDays(kc); if (x !== y) onRange(x, y);
-    } else if (e.key === 'Escape') { cur.style.display = 'none'; tip(null, null); }
+      e.preventDefault();
+      if (anchor != null && anchor !== kc) onRange(colDays(Math.min(anchor, kc))[0], colDays(Math.max(anchor, kc))[1]);
+      else { const [x, y] = colDays(kc); onRange(x, y); }
+    } else if (e.key === 'Escape') { anchor = null; sel.style.display = 'none'; cur.style.display = 'none'; tip(null, null); }
   });
   cv.addEventListener('blur', () => { cur.style.display = 'none'; tip(null, null); });
   host.replaceChildren(wrap);
-  // table view data
-  return {
+  onLayout?.({ perCol: days / ncol, height: H });
+  // table view data, built only when someone opens it
+  return () => ({
     columns: ['Dates', 'Total', ...Array.from({ length: 24 }, (_, h) => hourName(h))],
     rows: Array.from({ length: ncol }, (_, c) => { const [d0, d1] = colDays(c); return [d0 === d1 ? fmtDay(d0) : `${fmtDay(d0)} – ${fmtDay(d1)}`, fmtValue(tot[c]), ...Array.from({ length: 24 }, (_, h) => fmtValue(cell[c * 24 + h]))]; }),
-  };
+  });
 }
