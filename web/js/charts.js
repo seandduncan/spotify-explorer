@@ -58,14 +58,15 @@ function niceTicks(max, count = 4) {
 }
 
 // Bars along time, with a drag-to-select range. buckets: [{label, value, a, b}] (a..b = day range)
-export function timeline(host, { buckets, fmt, tipLines, onRange, onPick }) {
+export function timeline(host, { buckets, fmt, tipLines, onRange, onPick, label }) {
+  if (!buckets.length) { host.replaceChildren(el('p', { class: 'empty' }, 'No dates in this range.')); return; }
   const W = Math.max(320, host.clientWidth), H = 220, L = 44, R = 8, T = 12, B = 26;
   const pw = W - L - R, ph = H - T - B;
   const n = buckets.length;
   const max = Math.max(1, ...buckets.map(b => b.value));
   const ticks = niceTicks(max);
   const top = ticks[ticks.length - 1];
-  const svg = sv('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img' });
+  const svg = sv('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': label || 'Listening over time' });
   for (const t of ticks) {
     const y = T + ph - (t / top) * ph;
     svg.append(sv('line', { x1: L, x2: W - R, y1: y, y2: y, class: t ? 'grid' : 'base' }));
@@ -138,21 +139,25 @@ export const inkOn = (t) => {
 };
 
 // Grid heatmap: rows x cols of values, labels, click on a cell.
-export function heatmap(host, { rows, cols, values, fmt, tipLines, onCell, onRow, onCol, cellW = 0, showValues = false }) {
+export function heatmap(host, { rows, cols, colNames, values, fmt, tipLines, onCell, onRow, onCol, cellW = 0, showValues = false, label }) {
   const max = Math.max(1, ...values.flat());
   const table = el('table', { class: 'heat' });
   const head = el('tr'); head.append(el('th'));
-  cols.forEach((c, j) => { const th = el('th', { class: 'colh', scope: 'col' }, c); if (onCol) { th.classList.add('click'); th.onclick = () => onCol(j); } head.append(th); });
+  const hdr = (text, cls, scope, fn, aria) => {
+    const th = el('th', { class: cls, scope });
+    if (fn) { const b = el('button', { type: 'button', class: 'hbtn', 'aria-label': aria }, text); b.onclick = fn; th.append(b); } else th.textContent = text;
+    return th;
+  };
+  cols.forEach((c, j) => head.append(hdr(c, 'colh', 'col', onCol && (() => onCol(j)), `Filter by ${colNames ? colNames[j] : c}`)));
   const thead = el('thead'); thead.append(head); table.append(thead);
   const body = el('tbody'); table.append(body);
   rows.forEach((r, i) => {
     const tr = el('tr');
-    const th = el('th', { scope: 'row', class: 'rowh' }, r);
-    if (onRow) { th.classList.add('click'); th.onclick = () => onRow(i); }
-    tr.append(th);
+    tr.append(hdr(r, 'rowh', 'row', onRow && (() => onRow(i)), `Filter by ${r}`));
     cols.forEach((c, j) => {
       const v = values[i][j], t = v / max;
-      const td = el('td', { tabindex: v ? 0 : null });
+      const td = el('td', { tabindex: i === 0 && j === 0 ? 0 : -1, 'aria-label': tipLines(i, j).map(x => x.filter(Boolean).join(' ')).join(', ') });
+      td.dataset.r = i; td.dataset.c = j;
       td.style.background = rampColor(t);
       if (cellW) td.style.minWidth = `${cellW}px`;
       if (showValues && v) { td.textContent = fmt(v); td.style.color = inkOn(t); }
@@ -160,10 +165,20 @@ export function heatmap(host, { rows, cols, values, fmt, tipLines, onCell, onRow
       td.addEventListener('pointerleave', () => tip(null, null));
       td.addEventListener('focus', () => { const b = td.getBoundingClientRect(); tip({ clientX: b.right, clientY: b.bottom }, tipLines(i, j)); });
       td.addEventListener('blur', () => tip(null, null));
-      if (onCell && v) { td.classList.add('click'); td.onclick = () => onCell(i, j); td.onkeydown = (e) => { if (e.key === 'Enter') onCell(i, j); }; }
+      if (onCell && v) { td.classList.add('click'); td.onclick = () => onCell(i, j); td.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onCell(i, j); } }; }
       tr.append(td);
     });
     body.append(tr);
+  });
+  // One tab stop per table; arrow keys move between cells.
+  table.setAttribute('aria-label', label || 'Heatmap');
+  table.addEventListener('keydown', (e) => {
+    const td = e.target.closest('td'); if (!td) return;
+    const d = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key]; if (!d) return;
+    e.preventDefault();
+    const r = Math.max(0, Math.min(rows.length - 1, +td.dataset.r + d[0])), c = Math.max(0, Math.min(cols.length - 1, +td.dataset.c + d[1]));
+    const next = body.rows[r]?.cells[c + 1]; if (!next) return;
+    td.tabIndex = -1; next.tabIndex = 0; next.focus();
   });
   host.replaceChildren(table);
 }
@@ -175,7 +190,7 @@ export function barList(host, { items, onPick, tipLines, empty = 'Nothing here f
   const ol = el('ol', { class: 'bars' });
   items.forEach((it, i) => {
     const li = el('li', { class: it.active ? 'on' : null });
-    const btn = el('button', { type: 'button', title: it.active ? 'Remove this filter' : 'Filter to this' });
+    const btn = el('button', { type: 'button', 'aria-pressed': String(!!it.active), 'aria-label': `${it.name}${it.sub ? `, ${it.sub}` : ''}: ${it.valueText}. ${it.active ? 'Remove this filter' : 'Filter to this'}` });
     const rank = el('span', { class: 'rank' }, String(i + 1));
     const nm = el('span', { class: 'nm' });
     nm.append(el('span', { class: 'n1' }, it.name));

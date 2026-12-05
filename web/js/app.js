@@ -72,13 +72,20 @@ function importFiles(files) {
   w.onmessage = async (e) => {
     const m = e.data;
     if (m.type === 'progress') say(m.msg);
-    else if (m.type === 'error') { w.terminate(); busy(); $('progress').textContent = m.msg; $('welcome').classList.remove('hide'); }
+    else if (m.type === 'error') fail(m.msg);
     else if (m.type === 'done') {
       w.terminate();
-      if ($('remember').checked) await remember(m.data); else { await clearDataset().catch(() => {}); S.saved = false; }
+      const keep = S.ds ? S.saved : $('remember').checked;
+      if (keep) await remember(m.data); else { await clearDataset().catch(() => {}); S.saved = false; }
+      history.replaceState(null, '', location.pathname + location.search);
       start(m.data);
     }
   };
+  const fail = (msg) => {
+    w.terminate();
+    if (S.ds) { busy(msg); setTimeout(() => busy(), 6000); } else { busy(); $('progress').textContent = msg; $('welcome').classList.remove('hide'); }
+  };
+  w.onerror = (e) => { e.preventDefault(); fail('Could not read that file. Pick the my_spotify_data.zip export, or the JSON files inside it.'); };
   w.postMessage({ files: [...files] });
 }
 $('file').onchange = (e) => importFiles(e.target.files);
@@ -129,9 +136,10 @@ function readHash() {
     if (key === 'from') f.from = parseIso(val);
     else if (key === 'to') f.to = parseIso(val);
     else if (key === 'k') f.kinds = new Set([...val].map(Number).filter(x => x >= 0 && x < 3));
-    else if (S.v.dims[key]) f.sets[key] = new Set(val.split('.').map(Number).filter(Number.isFinite));
+    else if (S.v.dims[key] && key !== 'kind') f.sets[key] = new Set(val.split('.').filter(x => /^\d+$/.test(x)).map(Number).filter(x => x < S.v.dims[key].size));
   }
   if (!f.kinds.size) f.kinds.add(0);
+  if (f.from != null && f.to != null && f.from > f.to) [f.from, f.to] = [f.to, f.from];
   S.f = f;
 }
 addEventListener('hashchange', () => { if (S.v) { readHash(); render(); } });
@@ -141,7 +149,10 @@ function toggle(dim, key, only = false) {
   if (set.has(key)) set.delete(key); else { if (only) set.clear(); set.add(key); }
   render();
 }
-function setRange(a, b) { S.f.from = a; S.f.to = b; render(); }
+function setRange(a, b) {
+  if (a != null && b != null && a > b) [a, b] = [b, a];
+  S.f.from = a; S.f.to = b; render();
+}
 
 // ---------- formatting ----------
 const isPlays = () => S.metric === 'plays';
@@ -222,8 +233,10 @@ function renderKpis() {
 
 function renderTimeline() {
   const v = S.v, idx = S.idx;
-  const a = S.f.from ?? (idx.length ? v.day[idx[0]] : v.minDay);
-  const b = S.f.to ?? (idx.length ? v.day[idx[idx.length - 1]] : v.maxDay);
+  let lo = Infinity, hi = -Infinity;
+  if (S.f.from == null || S.f.to == null) for (let j = 0; j < idx.length; j++) { const d = v.day[idx[j]]; if (d < lo) lo = d; if (d > hi) hi = d; }
+  if (!idx.length) { lo = v.minDay; hi = v.maxDay; }
+  const a = Math.max(v.minDay, S.f.from ?? lo), b = Math.min(v.maxDay, S.f.to ?? hi);
   const span = b - a + 1;
   let g = S.gran;
   if (g === 'auto') g = span <= 120 ? 'day' : span <= 900 ? 'week' : span <= 365 * 12 ? 'month' : 'year';
@@ -241,8 +254,9 @@ function renderTimeline() {
   timeline($('timeline'), {
     buckets, fmt: axisFmt(max),
     tipLines: (bk) => tipFor(bk.label, bk.ms, bk.plays),
-    onRange: (x, y) => setRange(Math.max(x, v.minDay), Math.min(y, v.maxDay)),
-    onPick: (bk) => { if (bk.a !== bk.b) setRange(Math.max(bk.a, v.minDay), Math.min(bk.b, v.maxDay)); },
+    label: `Listening ${isPlays() ? 'plays' : 'time'} by ${g}, ${fmtDay(a)} to ${fmtDay(b)}`,
+    onRange: (x, y) => { x = Math.max(x, v.minDay); y = Math.min(y, v.maxDay); if (x <= y) setRange(x, y); },
+    onPick: (bk) => { const x = Math.max(bk.a, v.minDay), y = Math.min(bk.b, v.maxDay); if (bk.a !== bk.b && x <= y) setRange(x, y); },
   });
 }
 
@@ -262,7 +276,7 @@ function renderHeatmaps() {
   const v = S.v;
   const dh = grid2(v.dow, 7, 0, v.hour, 24, 0);
   heatmap($('dowhour'), {
-    rows: DOW, cols: Array.from({ length: 24 }, (_, h) => (h % 3 ? '' : hourName(h).replace(' ', ''))), values: dh.val,
+    rows: DOW, cols: Array.from({ length: 24 }, (_, h) => (h % 3 ? '' : hourName(h).replace(' ', ''))), colNames: Array.from({ length: 24 }, (_, h) => hourName(h)), values: dh.val, label: 'Listening by day of week and hour',
     tipLines: (r, c) => tipFor(`${DOW[r]}, ${hourName(c)}`, dh.ms[r][c], dh.pl[r][c]),
     onCell: (r, c) => { S.f.sets.dow = new Set([r]); S.f.sets.hour = new Set([c]); render(); },
     onRow: (r) => toggle('dow', r), onCol: (c) => toggle('hour', c),
@@ -271,7 +285,7 @@ function renderHeatmaps() {
   const ym = grid2(v.year, ny, v.y0, v.dims.month.col, 12, 1);
   const yrs = Array.from({ length: ny }, (_, i) => String(v.y0 + i));
   heatmap($('yearmonth'), {
-    rows: yrs, cols: MONTHS, values: ym.val, showValues: true, fmt: isPlays() ? compact : (x) => (x < 3.6e6 ? '<1' : compact(x / 3.6e6)),
+    rows: yrs, cols: MONTHS, values: ym.val, showValues: true, label: 'Listening by year and month', fmt: isPlays() ? compact : (x) => (x < 3.6e6 ? '<1' : compact(x / 3.6e6)),
     tipLines: (r, c) => tipFor(`${MONTHS[c]} ${yrs[r]}`, ym.ms[r][c], ym.pl[r][c]),
     onCell: (r, c) => { const y = v.y0 + r; setRange(Math.max(v.minDay, daysFrom(y, c + 1, 1)), Math.min(v.maxDay, daysFrom(c === 11 ? y + 1 : y, c === 11 ? 1 : c + 2, 1) - 1)); },
     onRow: (r) => { const y = v.y0 + r; setRange(Math.max(v.minDay, daysFrom(y, 1, 1)), Math.min(v.maxDay, daysFrom(y, 12, 31))); },
@@ -306,8 +320,8 @@ function renderPivot() {
   const rd = v.dims[rk], cd = v.dims[ck];
   const g = groupBy(v, S.idx, rd.col, rd.size, S.thr);
   let rows = ranked(g, S.metric, rd.ordered ? rd.from : 0);
-  if (rd.ordered) rows.sort((a, b) => a - b);
   rows = rows.slice(0, N);
+  if (rd.ordered) rows.sort((a, b) => a - b);
   // which columns have data
   const cg = groupBy(v, S.idx, cd.col, cd.size, S.thr);
   const cols = []; for (let k = cd.ordered ? cd.from : 0; k < cd.size; k++) if (cg.any[k]) cols.push(k);
@@ -328,7 +342,7 @@ function renderPivot() {
   $('pivot').dataset.unit = unit;
   const rowName = (k) => (rd.full ? rd.full(k) : rd.name(k));
   heatmap($('pivot'), {
-    rows: rows.map(rowName), cols: cols.map(k => cd.name(k)), values, showValues: true, fmt, cellW: 34,
+    rows: rows.map(rowName), cols: cols.map(k => cd.name(k)), values, showValues: true, fmt, cellW: 34, label: `${rd.label} by ${cd.label}`,
     tipLines: (r, c) => tipFor(`${rowName(rows[r])} · ${cd.name(cols[c])}`, ms[r][c], pl[r][c], share ? [[`${Math.round(values[r][c] * 100)}%`, 'of this row']] : []),
     onCell: (r, c) => { (S.f.sets[rk] ||= new Set()).add(rows[r]); (S.f.sets[ck] ||= new Set()).add(cols[c]); render(); },
     onRow: (r) => toggle(rk, rows[r]), onCol: (c) => toggle(ck, cols[c]),
@@ -371,7 +385,10 @@ function buildSearch() {
   for (const dk of ['artist', 'album', 'song']) {
     const d = v.dims[dk];
     const g = groupBy(v, mask(v, { ...emptyFilters(), kinds: new Set([0, 1, 2]) }), d.col, d.size, 0);
-    for (let k = 0; k < d.size; k++) out.push({ dk, k, text: (d.full ? d.full(k) : d.name(k)).toLowerCase(), ms: g.ms[k] });
+    const tc = S.ds.trackCols, kindOf = new Uint8Array(d.size);
+    const keyCol = dk === 'artist' ? tc.artist : dk === 'album' ? tc.album : tc.song;
+    for (let t = 0; t < keyCol.length; t++) kindOf[keyCol[t]] = tc.kind[t];
+    for (let k = 0; k < d.size; k++) out.push({ dk, k, kind: kindOf[k], text: (d.full ? d.full(k) : d.name(k)).toLowerCase(), ms: g.ms[k] });
   }
   out.sort((a, b) => b.ms - a.ms);
   return out;
@@ -384,13 +401,24 @@ $('q').addEventListener('input', () => {
   box.replaceChildren(...(hits.length ? hits.map(h => {
     const d = S.v.dims[h.dk];
     const b = el('button', { type: 'button' });
-    b.append(el('span', { class: 'qk' }, d.label), el('span', {}, d.full ? d.full(h.k) : d.name(h.k)), el('span', { class: 'qv' }, fmtDuration(h.ms)));
-    b.onclick = () => { $('q').value = ''; box.classList.add('hide'); toggle(h.dk, h.k); };
+    b.append(el('span', { class: 'qk' }, h.kind ? KIND_NAMES[h.kind].replace(/s$/, '') : d.label), el('span', {}, d.full ? d.full(h.k) : d.name(h.k)), el('span', { class: 'qv' }, fmtDuration(h.ms)));
+    b.onclick = () => { $('q').value = ''; box.classList.add('hide'); S.f.kinds.add(h.kind); toggle(h.dk, h.k); };
     return b;
   }) : [el('p', { class: 'empty' }, 'No matches.')]));
   box.classList.remove('hide');
+  $('qcount').textContent = hits.length ? `${hits.length} matches. Use the down arrow to choose.` : 'No matches.';
 });
-$('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('qres').querySelector('button')?.click(); if (e.key === 'Escape') $('qres').classList.add('hide'); });
+$('q').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('qres').querySelector('button')?.click();
+  if (e.key === 'Escape') $('qres').classList.add('hide');
+  if (e.key === 'ArrowDown') { e.preventDefault(); $('qres').querySelector('button')?.focus(); }
+});
+$('qres').addEventListener('keydown', (e) => {
+  const bs = [...$('qres').querySelectorAll('button')], i = bs.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown') { e.preventDefault(); bs[Math.min(bs.length - 1, i + 1)]?.focus(); }
+  if (e.key === 'ArrowUp') { e.preventDefault(); if (i <= 0) $('q').focus(); else bs[i - 1].focus(); }
+  if (e.key === 'Escape') { $('qres').classList.add('hide'); $('q').focus(); }
+});
 document.addEventListener('click', (e) => { if (!e.target.closest('.search')) $('qres').classList.add('hide'); });
 
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => S.v && renderTimeline(), 150); });
@@ -399,8 +427,7 @@ addEventListener('scroll', () => tip(null, null), { passive: true });
 // ---------- boot ----------
 (async () => {
   const ds = await loadDataset();
-  if (ds && ds.version === 1) { S.saved = true; start(ds); }
-  else $('welcome').classList.remove('hide');
+  if (ds && ds.version === 2) { S.saved = true; start(ds); }
+  else { if (ds) clearDataset().catch(() => {}); $('welcome').classList.remove('hide'); }
 })();
-window.__explorer = S; // handy for debugging in the console
 new ResizeObserver(([e]) => document.documentElement.style.setProperty('--toph', `${Math.ceil(e.target.getBoundingClientRect().height)}px`)).observe(document.querySelector('.top'));

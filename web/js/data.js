@@ -147,6 +147,7 @@ export function summary(v, idx, thr) {
   const a = new Uint8Array(v.dims.artist.size), s = new Uint8Array(v.dims.song.size), al = new Uint8Array(v.dims.album.size);
   let na = 0, ns = 0, nal = 0;
   const days = new Set();
+  let first = Infinity, last = -Infinity;
   const A = v.dims.artist.col, S = v.dims.song.col, AL = v.dims.album.col;
   for (let j = 0; j < idx.length; j++) {
     const i = idx[j], m = v.ms[i];
@@ -156,10 +157,10 @@ export function summary(v, idx, thr) {
     if (!a[A[i]]) { a[A[i]] = 1; na++; }
     if (!s[S[i]]) { s[S[i]] = 1; ns++; }
     if (!al[AL[i]]) { al[AL[i]] = 1; nal++; }
-    days.add(v.day[i]);
+    const dd = v.day[i]; days.add(dd); if (dd < first) first = dd; if (dd > last) last = dd;
   }
   return {
     ms, plays, rows: idx.length, skips, artists: na, songs: ns, albums: nal, days: days.size,
-    first: idx.length ? v.day[idx[0]] : null, last: idx.length ? v.day[idx[idx.length - 1]] : null,
+    first: idx.length ? first : null, last: idx.length ? last : null,
   };
 }

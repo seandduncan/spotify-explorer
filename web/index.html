@@ -3,6 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Listening History Explorer</title>
 <meta name="color-scheme" content="dark light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'none'; img-src 'self' data:; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23191919'/%3E%3Cpath d='M3 12V8M6 12V4M9 12V6M12 12V9' stroke='%23338ced' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/app.css">
 </head><body>
@@ -10,7 +11,7 @@
   <div class="brand"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 12V8M6 12V4M9 12V6M12 12V9" /></svg><span>Listening History Explorer</span></div>
   <div id="dsinfo" class="dsinfo"></div>
   <div class="tools">
-    <div class="seg" id="metric" role="radiogroup" aria-label="Measure">
+    <div class="seg" id="metric" role="group" aria-label="Measure">
       <button type="button" data-v="ms" aria-pressed="true">Time</button><button type="button" data-v="plays" aria-pressed="false">Plays</button>
     </div>
     <label class="sel">Count a play at <select id="thr"><option value="0">any length</option><option value="30000" selected>30 s+</option><option value="60000">1 min+</option><option value="120000">2 min+</option></select></label>
@@ -23,7 +24,7 @@
 <main id="app">
   <section id="welcome" class="welcome hide">
     <h1>Your whole listening history, sliced any way you like.</h1>
-    <p>Drop the <b>my_spotify_data.zip</b> file from Spotify's <i>Extended streaming history</i> download here, or pick it (or the JSON files inside it). It is read in this browser and saved here for next time. It is never uploaded anywhere.</p>
+    <p>Drop the <b>my_spotify_data.zip</b> file from Spotify's <i>Extended streaming history</i> download here, or pick it (or the JSON files inside it). It is read in this browser and never uploaded anywhere. It stays in this tab unless you tick Remember below.</p>
     <label class="drop" id="drop"><input type="file" id="file" accept=".zip,.json,application/zip,application/json" multiple><span>Choose the export zip or drop it here</span></label>
     <label class="sel chk remember"><input type="checkbox" id="remember"> Remember it on this device, so I don't have to import again (kept only in this browser)</label>
     <p id="progress" class="progress" aria-live="polite"></p>
@@ -36,7 +37,7 @@
         <label class="sel">From <input type="date" id="from"></label>
         <label class="sel">To <input type="date" id="to"></label>
         <div class="seg" id="kinds" aria-label="Type"></div>
-        <div class="search"><input type="search" id="q" placeholder="Find an artist, album or song…" autocomplete="off" aria-label="Find an artist, album or song"><div id="qres" class="qres hide"></div></div>
+        <div class="search"><input type="search" id="q" placeholder="Find an artist, album or song…" autocomplete="off" aria-label="Find an artist, album or song"><div id="qres" class="qres hide"></div><span id="qcount" class="sr" aria-live="polite"></span></div>
       </div>
       <div class="frow chips" id="chips"></div>
     </div>
@@ -44,7 +45,7 @@
     <div class="kpis" id="kpis"></div>
 
     <article class="card">
-      <header><h2>Over time</h2><p class="hint">Drag across bars to zoom into a date range. Click a bar to zoom into it.</p>
+      <header><h2>Over time</h2><p class="hint">Drag across bars to zoom into a date range, or click one bar to zoom into it. The From and To boxes do the same from the keyboard.</p>
         <div class="seg sm" id="gran"></div></header>
       <div id="timeline" class="tl"></div>
     </article>

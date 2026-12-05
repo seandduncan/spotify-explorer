@@ -1,5 +1,12 @@
+# Never commit listening data. Exports are imported in the browser only.
 *.zip
-Streaming_History_*.json
+*.json
+!wrangler.json
+!package.json
+!package-lock.json
+!web/manifest.json
+*.pdf
+Spotify*/
 my_spotify_data*/
 node_modules/
 out/

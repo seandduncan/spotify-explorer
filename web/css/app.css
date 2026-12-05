@@ -126,3 +126,9 @@ main { max-width: 1440px; margin: 0 auto; padding: 16px 20px 40px; }
 .tip-r { display: flex; gap: 6px; align-items: baseline; } .tip-r b { font-variant-numeric: tabular-nums; } .tip-r span { color: var(--ink2); }
 .busy { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--surface); border: 1px solid var(--ring); border-radius: 999px; padding: 8px 16px; box-shadow: 0 6px 20px rgba(0,0,0,.3); z-index: 50; }
 .remember { justify-content: center; margin-top: 4px; }
+.heat .hbtn { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.heat .hbtn:hover { color: var(--ink); text-decoration: underline; }
+.heat .rowh .hbtn { max-width: 280px; }
+.scrollx { mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); }
+@media (min-width: 1100px) { .scrollx { mask-image: none; } }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

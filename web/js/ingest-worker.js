@@ -2,6 +2,7 @@
 // Runs off the main thread. Nothing here leaves the browser. ip_addr is never read.
 import { listZip, readZipText } from './zip.js';
 
+const NOT_SPOTIFY = "This doesn't look like a Spotify Extended Streaming History file.";
 const FILE_RE = /Streaming_History_(Audio|Video)_.*\.json$/i;
 export const KIND = { music: 0, podcast: 1, audiobook: 2 };
 
@@ -34,9 +35,9 @@ async function collect(files, progress) {
   const texts = [];
   for (const f of files) {
     if (/\.zip$/i.test(f.name) || f.type === 'application/zip') {
-      const entries = (await listZip(f)).filter(e => FILE_RE.test(e.name));
+      const entries = (await listZip(f)).filter(e => FILE_RE.test(e.name) && !/(^|\/)(__MACOSX\/|\._)/.test(e.name));
       for (const e of entries) { progress(`Unzipping ${e.name.split('/').pop()}`); texts.push(await readZipText(f, e)); }
-    } else if (FILE_RE.test(f.name)) {
+    } else if (FILE_RE.test(f.name) && !f.name.startsWith('._')) {
       progress(`Reading ${f.name}`); texts.push(await f.text());
     }
   }
@@ -55,9 +56,12 @@ async function ingest(files, progress) {
   const platCache = new Map();
   for (let ti = 0; ti < texts.length; ti++) {
     progress(`Parsing file ${ti + 1} of ${texts.length}`);
-    const arr = JSON.parse(texts[ti]);
+    let arr;
+    try { arr = JSON.parse(texts[ti]); } catch { throw new Error(NOT_SPOTIFY); }
     texts[ti] = null;
+    if (!Array.isArray(arr)) throw new Error(NOT_SPOTIFY);
     for (const r of arr) {
+      if (!r || typeof r !== 'object' || typeof r.ts !== 'string') { skippedRows++; continue; }
       let kind, artist, album, title, key;
       if (r.master_metadata_track_name) {
         kind = KIND.music; artist = r.master_metadata_album_artist_name || 'Unknown artist';
@@ -72,7 +76,7 @@ async function ingest(files, progress) {
       } else { skippedRows++; continue; }
       const end = Date.parse(r.ts) / 1000;
       if (!Number.isFinite(end)) { skippedRows++; continue; }
-      const ms = r.ms_played | 0;
+      const ms = Math.max(0, Math.min(0xffffffff, Math.round(+r.ms_played || 0)));
       const dk = `${r.ts}\u0001${key}\u0001${ms}`;
       if (seen.has(dk)) { dupes++; continue; }
       seen.add(dk);
@@ -90,13 +94,14 @@ async function ingest(files, progress) {
       rows.push([end, ms, t, pl[0], pl[1], countries.id(r.conn_country || '??'), reasons.id(r.reason_start || 'unknown'), reasons.id(r.reason_end || 'unknown'), flags]);
     }
   }
+  if (!rows.length) throw new Error('No plays were found in these files.');
   progress('Sorting plays');
   rows.sort((a, b) => a[0] - b[0]);
   const n = rows.length;
   const cols = {
     end: new Uint32Array(n), ms: new Uint32Array(n), track: new Uint32Array(n),
-    platform: new Uint8Array(n), device: new Uint16Array(n), country: new Uint8Array(n),
-    rstart: new Uint8Array(n), rend: new Uint8Array(n), flags: new Uint8Array(n),
+    platform: new Uint16Array(n), device: new Uint16Array(n), country: new Uint16Array(n),
+    rstart: new Uint16Array(n), rend: new Uint16Array(n), flags: new Uint8Array(n),
   };
   for (let i = 0; i < n; i++) {
     const r = rows[i];
@@ -114,7 +119,7 @@ async function ingest(files, progress) {
     song: Uint32Array.from(trackSong), album: Uint32Array.from(trackAlbum), artist: Uint32Array.from(trackArtist),
     kind: Uint8Array.from(trackKind), albumArtist, songArtist,
   };
-  return { version: 1, importedAt: Date.now(), n, dupes, skippedRows, dims, cols, trackCols };
+  return { version: 2, importedAt: Date.now(), n, dupes, skippedRows, dims, cols, trackCols };
 }
 
 self.onmessage = async (ev) => {
