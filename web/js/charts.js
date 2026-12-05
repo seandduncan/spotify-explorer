@@ -32,6 +32,16 @@ export function fmtDuration(ms) {
   return `${fmtInt(h)}\u00a0h`;
 }
 
+// On touch, the first tap on a chart mark reads it (its tooltip shows) and a second tap on the same mark filters.
+// A mouse click filters straight away. ev may be a DOM event or an ECharts click (whose native event is ev.event.event).
+let lastTap = null;
+export function tapGate(key, ev, fn) {
+  const pe = ev?.event?.event || ev;
+  const touch = !!pe && (pe.pointerType === 'touch' || pe.pointerType === 'pen' || String(pe.type || '').startsWith('touch'));
+  if (touch && lastTap !== key) { lastTap = key; return; }
+  lastTap = null; fn();
+}
+
 // ---- tooltip (one shared) ----
 let tipEl;
 export function tip(evt, lines) {
@@ -86,7 +96,7 @@ export function heatmap(host, { rows, cols, colNames, values, fmt, tipLines, onC
       td.setAttribute('aria-label', `${rows[i]}, ${colNames ? colNames[j] : cols[j]}`);
       td.addEventListener('focus', () => { td.setAttribute('aria-label', readout()); const b = td.getBoundingClientRect(); tip({ clientX: b.right, clientY: b.bottom }, tipLines(i, j)); });
       td.addEventListener('blur', () => tip(null, null));
-      if (onCell && v) { td.classList.add('click'); td.onclick = () => onCell(i, j); td.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onCell(i, j); } }; }
+      if (onCell && v) { td.classList.add('click'); td.onclick = (e) => tapGate(`${fk}:${i}:${j}`, e, () => onCell(i, j)); td.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') tip(e, tipLines(i, j)); }); td.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onCell(i, j); } }; }
       tr.append(td);
     });
     body.append(tr);

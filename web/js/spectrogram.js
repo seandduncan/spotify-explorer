@@ -22,10 +22,11 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
   const H = H1 + GAP + H2 + AX;
   const days = b - a + 1;
   // Short ranges get columns at most 40px wide, so one day reads as a day rather than a wall of stripes.
-  const pw = Math.min(W - L - R, days * 40);
-  const ncol = Math.max(1, Math.min(days, Math.floor(pw)));
-  const colOf = (d) => Math.floor(((d - a) * ncol) / days);
-  const colDays = (c) => [a + Math.ceil((c * days) / ncol), a + Math.ceil(((c + 1) * days) / ncol) - 1];
+  // Every column holds the same whole number of days, so the day totals underneath compare fairly.
+  const maxPw = W - L - R, per = Math.max(1, Math.ceil(days / maxPw)), ncol = Math.ceil(days / per);
+  const pw = Math.min(maxPw, ncol * 40);
+  const colOf = (d) => Math.floor((d - a) / per);
+  const colDays = (c) => [a + c * per, Math.min(b, a + c * per + per - 1)];
   // aggregate
   const cell = new Float64Array(ncol * 24), tot = new Float64Array(ncol), cellMs = new Float64Array(ncol * 24), cellPl = new Uint32Array(ncol * 24);
   const plays = metric === 'plays';
@@ -50,8 +51,8 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
   cv.tabIndex = 0; cv.dataset.fk = 'spectrogram';
   cv.setAttribute('role', 'application');
   cv.setAttribute('aria-roledescription', 'day by hour chart');
-  const perCol = days / ncol;
-  cv.setAttribute('aria-label', `Listening by day and hour, ${fmtDay(a)} to ${fmtDay(b)}${perCol > 1.05 ? `, about ${Math.round(perCol)} days per column` : ''}. Left and right arrows move through the days, up and down through the hours, Shift with an arrow selects a range, Home and End jump to the ends, Enter zooms in, H filters by the selected hour.`);
+  const perCol = per;
+  cv.setAttribute('aria-label', `Listening by day and hour, ${fmtDay(a)} to ${fmtDay(b)}${perCol > 1 ? `, ${perCol} days per column` : ''}. Left and right arrows move through the days, up and down through the hours, Shift with an arrow selects a range, Home and End jump to the ends, Enter zooms in, H filters by the selected hour.`);
   const ctx = cv.getContext('2d');
   ctx.scale(dpr, dpr);
 
@@ -94,7 +95,7 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   let last = -Infinity;
   for (const [d, label] of ticks) {
-    const x = L + ((d - a) / days) * pw;
+    const x = L + ((d - a) / (ncol * per)) * pw;
     const w = ctx.measureText(label).width;
     if (x - last < 12 || x + w > W) continue;
     ctx.strokeStyle = grid; ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, y0); ctx.lineTo(Math.round(x) + 0.5, y0 + 5); ctx.stroke();
@@ -177,7 +178,7 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
   cv.addEventListener('focus', () => { if (!cv.matches(':focus-visible')) return; show(); });
   cv.addEventListener('blur', () => { cur.style.display = 'none'; tip(null, null); });
   host.replaceChildren(wrap);
-  onLayout?.({ perCol: days / ncol, height: H, cap });
+  onLayout?.({ perCol: per, height: H, cap });
   // table view data, built only when someone opens it
   return () => ({
     columns: ['Dates', 'Total', ...Array.from({ length: 24 }, (_, h) => hourName(h))],

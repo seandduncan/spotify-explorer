@@ -253,6 +253,13 @@ async function flowsSuite() {
   await p.evaluate(() => { location.hash = '#artist=1&d=zzzzz'; }); await settle(p);
   check('flows.other-export-link-ignored', !(await p.evaluate(() => window.__LHE.S.f.sets.artist?.size)), await p.evaluate(() => location.hash));
   await p.evaluate(() => { location.hash = ''; }); await settle(p);
+  // a date can be typed into From without the field being cleared mid-way
+  await p.click('#from'); await p.keyboard.type('03152023'); await p.keyboard.press('Tab'); await settle(p);
+  check('flows.type-date', (await p.evaluate(() => location.hash)).includes('from=2023-03-15'), await p.evaluate(() => location.hash));
+  await p.click('#presets button:nth-child(1)'); await settle(p);
+  // "Show more" in the play log keeps focus
+  if (await p.isVisible('#logmore')) { await p.focus('#logmore'); await p.keyboard.press('Enter'); await settle(p);
+    check('flows.logmore-focus', await p.evaluate(() => document.activeElement !== document.body), await p.evaluate(() => document.activeElement?.tagName)); }
   // chart hosts have short accessible names
   const long = await p.$$eval('[role=img][aria-label]', es => es.filter(e => e.getAttribute('aria-label').length >= 300).map(e => e.id));
   check('flows.chart-labels-short', long.length === 0, long.join(', '));
@@ -273,7 +280,11 @@ async function flowsSuite() {
   const t = await page({ w: 390, h: 844, touch: true }); await load(t);
   const h0 = await t.evaluate(() => location.hash);
   { const b = await t.locator('#spectrogram canvas').boundingBox(); await t.touchscreen.tap(b.x + b.width * 0.5, b.y + 60); await settle(t); }
-  check('flows.tap-hero-no-filter', (await t.evaluate(() => location.hash)) === h0, await t.evaluate(() => location.hash));
+  const heroHash = await t.evaluate(() => location.hash);
+  { await t.locator('#week').scrollIntoViewIfNeeded(); const b = await t.locator('#week').boundingBox(); await t.touchscreen.tap(b.x + b.width * 0.6, b.y + b.height * 0.4); await settle(t);
+    const once = await t.evaluate(() => location.hash); await t.touchscreen.tap(b.x + b.width * 0.6, b.y + b.height * 0.4); await settle(t);
+    check('flows.tap-reads-then-filters', once === h0 && (await t.evaluate(() => location.hash)).includes('hour='), `${once} then ${await t.evaluate(() => location.hash)}`); }
+  check('flows.tap-hero-no-filter', heroHash === h0, heroHash);
   await t.ctx.close();
   await q.ctx.close();
   await p.ctx.close();

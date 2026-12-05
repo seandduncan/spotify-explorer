@@ -72,21 +72,21 @@
     <section class="block" aria-labelledby="h-top">
       <header class="bhead"><h2 id="h-top">Who you listened to</h2><p class="hint">The line beside each name shows its listening by year. Click a name to filter everything by it.</p></header>
       <div class="cols3">
-        <div><div class="lhead"><h3>Artists</h3><button type="button" class="btn sm more" data-list="artist" aria-expanded="false">Show 50</button></div><div id="l-artist" class="list" tabindex="-1"></div></div>
-        <div><div class="lhead"><h3>Albums</h3><button type="button" class="btn sm more" data-list="album" aria-expanded="false">Show 50</button></div><div id="l-album" class="list" tabindex="-1"></div></div>
-        <div><div class="lhead"><h3>Songs</h3><button type="button" class="btn sm more" data-list="song" aria-expanded="false">Show 50</button></div><div id="l-song" class="list" tabindex="-1"></div></div>
+        <div><div class="lhead"><h3 id="t-artist">Artists</h3><button type="button" class="btn sm more" data-list="artist" aria-expanded="false">Show 50</button></div><div id="l-artist" class="list" tabindex="-1"></div></div>
+        <div id="albumcol"><div class="lhead"><h3>Albums</h3><button type="button" class="btn sm more" data-list="album" aria-expanded="false">Show 50</button></div><div id="l-album" class="list" tabindex="-1"></div></div>
+        <div><div class="lhead"><h3 id="t-song">Songs</h3><button type="button" class="btn sm more" data-list="song" aria-expanded="false">Show 50</button></div><div id="l-song" class="list" tabindex="-1"></div></div>
       </div>
     </section>
 
     <section class="block" aria-labelledby="h-taste">
-      <header class="bhead"><h2 id="h-taste">How your taste moved</h2><p class="hint">Your eight most-listened artists in this selection, stacked over time. Share shows their part of all your listening in each period. Click a band to filter by that artist.</p>
+      <header class="bhead"><h2 id="h-taste">How your taste moved</h2><p class="hint" id="tasteHint">Your eight most-listened artists in this selection, stacked over time. Share shows their part of all your listening in each period. Click a band to filter by that artist.</p>
         <div class="seg sm" id="tasteMode" role="group" aria-label="Show as"><button type="button" data-v="abs" aria-pressed="true">Amount</button><button type="button" data-v="share" aria-pressed="false">Share of listening</button></div></header>
       <div id="taste" class="chart-host tall"></div>
       <details class="tbl" data-for="taste"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Taste over time table"></div></details>
     </section>
 
     <section class="block" aria-labelledby="h-when">
-      <header class="bhead"><h2 id="h-when">When you listen</h2><p class="hint">Click a cell to filter by it.</p></header>
+      <header class="bhead"><h2 id="h-when">When you listen</h2><p class="hint">Click a cell to filter by it. On a touch screen, tap once to read a cell and again to filter.</p></header>
       <div class="cols2">
         <div><h3>Your week</h3><div id="week" class="chart-host"></div>
           <details class="tbl" data-for="week"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Your week table"></div></details></div>

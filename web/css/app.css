@@ -39,6 +39,8 @@ html { background: var(--page); scroll-padding-top: calc(var(--toph, 57px) + var
 body { margin: 0; color: var(--ink); font: 400 15px/1.5 var(--font-ui); -webkit-font-smoothing: antialiased; }
 button, input, select { font: inherit; color: inherit; }
 .hide { display: none !important; }
+/* Data controls only make sense once an export is loaded */
+body:not(.loaded) .tools > :not(#theme) { display: none; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip { position: absolute; left: 12px; top: -60px; background: var(--surface); padding: 8px 12px; border-radius: 6px; z-index: 100; }
 .skip:focus { top: 8px; }
@@ -155,6 +157,7 @@ h3.mt { margin-top: 26px; }
   .top { position: static; } .tools { margin-left: 0; }
   .filters { position: static; }
   .chart-host.tall { height: 360px; }
+  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; }
   #treemap { display: none; }
   .treemap-note { display: block; }
   .bhead .seg, .bhead .pivotctl { margin-left: 0; }
@@ -209,6 +212,7 @@ h3.mt { margin-top: 26px; }
 .log th, .dtable th { text-align: left; color: var(--ink-2); font-weight: 500; border-bottom: 1px solid var(--axis); padding: 8px; white-space: nowrap; position: sticky; top: 0; background: var(--page); }
 #pivot .heat td { min-width: 56px; }
 .log td, .dtable td { border-bottom: 1px solid var(--line); padding: 6px 8px; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log th.num, .dtable th.num { text-align: right; }
 .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; text-align: right; }
 #logmore { margin-top: 12px; }
 details.tbl { margin-top: 6px; }

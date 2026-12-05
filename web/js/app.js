@@ -1,6 +1,6 @@
 import { loadDataset, saveDataset, clearDataset } from './store.js';
 import { derive, mask, groupBy, ranked, summary, emptyFilters, civil, daysFrom, fmtDay, isoDay, parseIso, DOW, MONTHS, KIND_NAMES, hourName } from './data.js';
-import { el, tip, heatmap, barList, dataTable, fmtInt, compact, fmtDuration } from './charts.js';
+import { el, tip, tapGate, heatmap, barList, dataTable, fmtInt, compact, fmtDuration } from './charts.js';
 import { spectrogram } from './spectrogram.js';
 import { echarts, chart, resizeAll, tipHtml, esc, palette, ramp, TEST } from './viz.js';
 
@@ -44,17 +44,17 @@ function wireSeg(host, get, set) {
     b.onclick = () => { set(b.dataset.v); host.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); };
   });
 }
-wireSeg($('metric'), () => S.metric, (v) => { S.metric = v; store.set('metric', v); render(); });
+wireSeg($('metric'), () => S.metric, (v) => { S.metric = v; store.set('metric', v); render({ announce: true }); });
 wireSeg($('logorder'), () => S.logOrder, (v) => { S.logOrder = v; S.logN = 50; renderLog(); });
 wireSeg($('tasteMode'), () => S.tasteMode, (v) => { S.tasteMode = v; renderTaste(); });
 $('thr').value = String(S.thr);
-$('thr').onchange = () => { S.thr = +$('thr').value; store.set('thr', S.thr); render(); };
+$('thr').onchange = () => { S.thr = +$('thr').value; store.set('thr', S.thr); render({ announce: true }); };
 
 const zones = (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : [DEFAULT_TZ]);
 for (const z of [S.tz, FALLBACK_TZ, 'UTC']) if (!zones.includes(z)) zones.unshift(z);
 $('tz').replaceChildren(...zones.map(z => el('option', { value: z }, z.replace(/_/g, ' '))));
 $('tz').value = S.tz;
-$('tz').onchange = () => { S.tz = $('tz').value; store.set('tz', S.tz); busy('Recomputing local times…'); setTimeout(() => { S.v = derive(S.ds, S.tz); busy(); render(); }, 20); };
+$('tz').onchange = () => { S.tz = $('tz').value; store.set('tz', S.tz); busy('Recomputing local times…'); setTimeout(() => { setView(derive(S.ds, S.tz)); busy(); render({ announce: true }); }, 20); };
 
 for (const b of document.querySelectorAll('button.more')) {
   b.onclick = () => {
@@ -88,7 +88,7 @@ function importFiles(files) {
   const fail = (msg) => {
     w.terminate();
     if (worker === w) worker = null;
-    if (S.ds) { busy(msg); say(msg); setTimeout(() => { if ($('busy').textContent === msg) busy(); }, 15000); } else { busy(); $('progress').textContent = msg; $('welcome').classList.remove('hide'); }
+    if (S.ds) { busy(msg); setTimeout(() => { if ($('busy').textContent === msg) busy(); }, 15000); } else { busy(); $('progress').textContent = msg; $('welcome').classList.remove('hide'); }
   };
   step('Reading your export…');
   w.onmessage = async (e) => {
@@ -100,7 +100,9 @@ function importFiles(files) {
       w.terminate(); worker = null;
       const keep = S.ds ? S.saved : $('remember').checked;
       if (keep) await remember(m.data); else { await clearDataset().catch(() => {}); S.saved = false; }
-      history.replaceState(null, '', location.pathname + location.search);
+      const replacing = !!S.ds;
+      if (worker) return; // a newer import started while this one was saving
+      if (replacing) history.replaceState(null, '', location.pathname + location.search); // a different export: old filters don't apply
       start(m.data, true);
     }
   };
@@ -131,8 +133,9 @@ function footer() {
 $('saveNow').onclick = async () => { await remember(S.ds); if (S.saved) { $('forget').focus(); say('Saved in this browser.'); } };
 $('forget').onclick = async () => {
   const b = $('forget');
-  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Click again to remove it from this browser'; say('Press again to remove your listening history from this browser.'); setTimeout(() => { delete b.dataset.armed; b.textContent = 'Remove it from this browser'; }, 5000); return; }
-  await clearDataset(); S.saved = false; history.replaceState(null, '', location.pathname); location.reload();
+  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Press again to remove it from this browser'; say('Press again to remove your listening history from this browser.'); setTimeout(() => { delete b.dataset.armed; b.textContent = 'Remove it from this browser'; }, 5000); return; }
+  await clearDataset(); S.saved = false; try { sessionStorage.setItem('removed', '1'); } catch { /* storage off */ }
+  history.replaceState(null, '', location.pathname); location.reload();
 };
 
 // A short id for a dataset, kept in the URL so a link (or Back) from one export is never applied to another.
@@ -141,7 +144,8 @@ function start(ds, fresh = false) {
   S.ds = ds; S.id = dsId(ds); searchIndex = null; S.colorOf.clear(); footer(); busy('Working out local times…');
   setTimeout(() => {
     S.v = derive(ds, S.tz);
-    readHash();
+    readHash(); setView(S.v);
+    document.body.classList.add('loaded');
     const wasHidden = $('dash').classList.contains('hide');
     $('welcome').classList.add('hide'); $('dash').classList.remove('hide');
     busy(); render({ quiet: true });
@@ -179,7 +183,7 @@ function readHash() {
   S.f = f;
 }
 addEventListener('hashchange', () => { if (S.v) { readHash(); render({ quiet: true }); } });
-addEventListener('popstate', () => { if (S.v) { readHash(); render({ quiet: true }); } });
+addEventListener('popstate', () => { if (S.v) { readHash(); render({ quiet: true, announce: true }); } });
 
 function toggle(dim, key, only = false) {
   const set = S.f.sets[dim] || (S.f.sets[dim] = new Set());
@@ -196,11 +200,15 @@ function setRange(a, b) {
   S.f.from = a; S.f.to = b; render();
 }
 
+// Swap in a new derived view (new export or time zone) and refresh what depends on it right away,
+// so nothing reads the old export's rows before the next render.
+function setView(v) { S.v = v; S.idx = mask(v, S.f); gcache.clear(); S.span = span(); }
+
 // ---------- formatting ----------
 const isPlays = () => S.metric === 'plays';
 const valOf = (ms, plays) => (isPlays() ? plays : ms);
 const valText = (ms, plays) => (isPlays() ? `${fmtInt(plays)} ${plays === 1 ? 'play' : 'plays'}` : fmtDuration(ms));
-const playsLabel = () => (S.thr ? `plays of ${S.thr / 1000}s or more` : 'plays');
+const playsLabel = (n = 2) => (S.thr ? `${n === 1 ? 'play' : 'plays'} of ${S.thr / 1000}s or more` : n === 1 ? 'play' : 'plays');
 const tipFor = (title, ms, plays, extra = []) => [[title], [fmtDuration(ms), 'listened'], [fmtInt(plays), playsLabel()], ...extra];
 const axisVal = (x) => (isPlays() ? compact(x) : x >= 3.6e6 ? `${compact(x / 3.6e6)} h` : `${Math.round(x / 60000)} min`);
 const shortVal = (x) => (isPlays() ? compact(x) : x >= 3.6e6 * 10 ? `${compact(x / 3.6e6)}h` : x >= 3.6e6 ? `${(x / 3.6e6).toFixed(1)}h` : x >= 60000 ? `${Math.round(x / 60000)}m` : x > 0 ? '<1m' : '0');
@@ -239,14 +247,21 @@ function render(opts = {}) {
     $('dash').classList.remove('dimmed');
     S.pending = false;
     const now = filterKey();
-    if (!opts.quiet && before != null && before !== now) {
+    if (opts.announce && (opts.quiet || before === now)) say(`${$('headline').textContent} ${$('subline').textContent}`);
+    else if (!opts.quiet && before != null && before !== now) {
       const s = summary(S.v, S.idx, S.thr);
       say(S.idx.length ? `${$('headline').textContent} ${fmtInt(s.rows)} streams.` : 'Nothing matches these filters.');
     }
     if (fk && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) {
       let t = fk === 'chips' ? ($('chips').querySelector('button') || $('q')) : fk === 'q' ? $('q') : document.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
-      if (!t) t = $('headline'); // the item is gone (for example a table row): land somewhere predictable
-      if (t.tabIndex < 0 && t.id !== 'headline') t.tabIndex = 0;
+      if (!t) { // the item is gone: stay in the same component if possible
+        const host = fk.startsWith('tbl:') ? document.querySelector(`details.tbl[data-for="${CSS.escape(fk.split(':')[1])}"] .tbl-body`) : document.getElementById(fk.split(':')[0]);
+        t = host?.querySelector('[tabindex="0"], button') || host?.closest('section')?.querySelector('h2') || $('headline');
+        if (t.tabIndex < 0 && !t.matches('button, [tabindex]')) t.tabIndex = -1;
+      }
+      const heat = t.closest?.('table.heat');
+      if (heat) heat.querySelectorAll('[tabindex="0"]').forEach(x => { if (x !== t) x.tabIndex = -1; });
+      if (t.tabIndex < 0 && t.id !== 'headline' && !t.matches('h2')) t.tabIndex = 0;
       t.focus({ preventScroll: true });
     }
     const w = waiters; waiters = []; for (const fn of w) fn();
@@ -267,12 +282,25 @@ function renderNow() {
   S.span = span();
   writeHash();
   lastFilters = filterKey();
-  renderFilters(); renderHero(); renderSpectrogram();
+  renderFilters(); renderHero(); renderSpectrogram(); renderLabels();
   for (const k of ['artist', 'album', 'song']) renderTop(k);
   renderTaste(); renderWeek(); renderCalendar(); renderYearMonth(); renderDiscover(); renderTreemap(); renderPivot(); renderHabits();
   S.logN = 50; renderLog();
 }
 
+// Podcasts and audiobooks have shows and episodes, not artists and songs.
+function words() {
+  const k = S.f.kinds, only = k.size === 1 ? [...k][0] : 0;
+  return only === 1 ? { who: 'show', whos: 'shows', what: 'Episodes', h: 'What you listened to' }
+    : only === 2 ? { who: 'book', whos: 'books', what: 'Chapters', h: 'What you listened to' }
+    : { who: 'artist', whos: 'artists', what: 'Songs', h: 'Who you listened to' };
+}
+function renderLabels() {
+  const w = words(), music = w.who === 'artist';
+  $('h-top').textContent = w.h; $('t-artist').textContent = music ? 'Artists' : w.whos[0].toUpperCase() + w.whos.slice(1); $('t-song').textContent = w.what;
+  $('albumcol').classList.toggle('hide', !music); // a show's "album" is the show itself
+  $('tasteHint').textContent = `Your eight most-listened ${w.whos} in this selection, stacked over time. Share shows their part of all your listening in each period. ${matchMedia('(pointer: coarse)').matches ? 'Tap a band to read it, tap again' : 'Click a band'} to filter by that ${w.who}.`;
+}
 function renderFilters() {
   const v = S.v, f = S.f;
   const years = []; for (let y = v.y1; y >= v.y0; y--) years.push([`y${y}`, String(y)]);
@@ -288,13 +316,15 @@ function renderFilters() {
     else if (p[0] === 'y') { const y = +p.slice(1); setRange(daysFrom(y, 1, 1), daysFrom(y, 12, 31)); }
     else setRange(v.maxDay - +p + 1, null);
   });
-  $('from').value = f.from != null ? isoDay(f.from) : ''; $('to').value = f.to != null ? isoDay(f.to) : '';
+  for (const [id, x] of [['from', f.from], ['to', f.to]]) if (document.activeElement !== $(id)) $(id).value = x != null ? isoDay(x) : '';
   $('from').min = $('to').min = isoDay(v.minDay); $('from').max = $('to').max = isoDay(v.maxDay);
-  $('from').onchange = () => setRange(parseIso($('from').value), f.to);
-  $('to').onchange = () => setRange(f.from, parseIso($('to').value));
+  // Chrome fires change on every keystroke while a date is typed (year 0002, 0020…), so wait for a plausible date.
+  const okDay = (x) => x != null && x >= daysFrom(civil(v.minDay).y, 1, 1) && x <= daysFrom(civil(v.maxDay).y, 12, 31);
+  $('from').onchange = () => { const x = parseIso($('from').value); if (okDay(x)) setRange(x, f.to); else if (!$('from').value) setRange(null, f.to); };
+  $('to').onchange = () => { const x = parseIso($('to').value); if (okDay(x)) setRange(f.from, x); else if (!$('to').value) setRange(f.from, null); };
   $('kinds').replaceChildren(...KIND_NAMES.map((name, k) => {
     const b = el('button', { type: 'button', 'aria-pressed': String(f.kinds.has(k)), 'data-fk': `kinds:${k}` }, name);
-    b.onclick = () => { if (f.kinds.has(k)) { if (f.kinds.size > 1) f.kinds.delete(k); } else f.kinds.add(k); render(); };
+    b.onclick = () => { if (f.kinds.has(k)) { if (f.kinds.size > 1) f.kinds.delete(k); else { say('At least one type stays on.'); return; } } else f.kinds.add(k); render(); };
     return b;
   }));
   const chips = [];
@@ -336,9 +366,10 @@ function renderHero() {
   const amount = isPlays() ? `${fmtInt(s.plays)} ${s.plays === 1 ? 'play' : 'plays'}` : hours >= 10 ? `${fmtInt(hours)} hours` : hours >= 1 ? `${hours.toFixed(1)} hours` : `${fmtInt(s.ms / 60000)} minutes`;
   // Name the range as precisely as it was picked: a day, a run of days, or months.
   const ca = civil(a), cb = civil(b), long = b - a > 62;
-  const range = a === b ? `on ${longDay(a)}` : !long ? (ca.y === cb.y ? `${MONTHS[ca.m - 1]} ${ca.d} to ${MONTHS[cb.m - 1]} ${cb.d}, ${cb.y}` : `${fmtDay(a)} to ${fmtDay(b)}`)
+  const wholeYear = ca.y === cb.y && (a === daysFrom(ca.y, 1, 1) || a === v.minDay) && (b === daysFrom(ca.y, 12, 31) || b === v.maxDay) && S.f.from != null;
+  const range = a === b ? `on ${longDay(a)}` : wholeYear ? `in ${ca.y}` : !long ? (ca.y === cb.y ? `${MONTHS[ca.m - 1]} ${ca.d} to ${MONTHS[cb.m - 1]} ${cb.d}, ${cb.y}` : `${fmtDay(a)} to ${fmtDay(b)}`)
     : monthYear(a) === monthYear(b) ? monthYear(a) : `${monthYear(a)} to ${monthYear(b)}`;
-  $('headline').textContent = idx.length ? `${amount} of ${subject()}${a === b ? ' ' : ', '}${range}.` : 'Nothing matches these filters.';
+  $('headline').textContent = idx.length ? `${amount} of ${subject()}${a === b || wholeYear ? ' ' : ', '}${range}.` : 'Nothing matches these filters.';
   const song1 = S.f.sets.song?.size === 1 && Object.values(S.f.sets).filter(x => x.size).length === 1 ? [...S.f.sets.song][0] : null;
   // per-day totals for streak and busiest day
   const per = new Map(), perPl = new Map();
@@ -351,15 +382,15 @@ function renderHero() {
   }
   const days = b - a + 1;
   $('subline').textContent = idx.length
-    ? `${song1 != null ? `By ${v.dims.song.sub(song1)}. ` : ''}${isPlays() ? fmtDuration(s.ms) + ' listened' : fmtInt(s.plays) + ' ' + playsLabel()}${days > 1 ? ` across ${fmtInt(s.days)} of ${fmtInt(days)} days. On a day you listened, it came to ${fmtDuration(s.days ? s.ms / s.days : 0)}.` : '.'}`
+    ? `${song1 != null ? `By ${v.dims.song.sub(song1)}. ` : ''}${isPlays() ? fmtDuration(s.ms) + ' listened' : fmtInt(s.plays) + ' ' + playsLabel(s.plays)}${days > 1 ? ` across ${fmtInt(s.days)} of ${fmtInt(days)} days.${s.days > 1 ? ` On a day you listened, it came to ${fmtDuration(s.ms / s.days)}.` : ''}` : '.'}`
     : 'Remove a filter or widen the dates.';
   const pod = S.f.kinds.size === 1 && S.f.kinds.has(1), book = S.f.kinds.size === 1 && S.f.kinds.has(2);
   const stats = [
     [pod ? 'Shows' : book ? 'Books' : 'Artists', fmtInt(s.artists), pod || book ? '' : `${fmtInt(s.albums)} ${s.albums === 1 ? 'album' : 'albums'}`],
     s.songs === 1 ? ['Plays', fmtInt(s.plays), playsLabel()] : [pod ? 'Episodes' : book ? 'Chapters' : 'Songs', fmtInt(s.songs), s.songs ? `${(s.plays / s.songs).toFixed(1)} plays each on average` : ''],
     ['Skipped', s.rows ? `${Math.round((s.skips / s.rows) * 100)}%` : '–', 'of streams skipped by you or Spotify'],
-    ['Longest streak', streak ? `${fmtInt(streak)} ${streak === 1 ? 'day' : 'days'}` : '–', streak > 1 ? `ending ${fmtDay(sEnd)}` : ''],
-    ['Biggest day', best != null ? (isPlays() ? `${fmtInt(bestVal)} plays` : fmtDuration(bestMs)) : '–', best != null ? fmtDay(best) : ''],
+    ...(days < 7 ? [] : [['Longest streak', streak ? `${fmtInt(streak)} ${streak === 1 ? 'day' : 'days'}` : '–', streak > 1 ? `ending ${fmtDay(sEnd)}` : ''],
+    ['Biggest day', best != null ? (isPlays() ? `${fmtInt(bestVal)} ${bestVal === 1 ? 'play' : 'plays'}` : fmtDuration(bestMs)) : '–', best != null ? fmtDay(best) : '']]),
   ];
   $('stats').replaceChildren(...stats.map(([t, d, sub]) => {
     const div = el('div'); const dd = el('dd', {}, d); if (sub) dd.append(el('small', {}, sub));
@@ -375,7 +406,7 @@ function renderSpectrogram() {
     onHour: (h) => toggle('hour', h), tip, tipLines: tipFor,
     announce: (msg) => { $('announce').textContent = msg; },
     onLayout: ({ perCol, height, cap }) => {
-      $('speccap').textContent = `${shortVal(cap)} or more in an hour`;
+      $('speccap').textContent = `${isPlays() ? `${fmtInt(cap)} ${cap === 1 ? 'play' : 'plays'}` : fmtDuration(cap)} or more in an hour`;
       const n = Math.round(perCol);
       $('spechint').textContent = `Each column is ${n > 1 ? `${n} days` : 'a day'} and each row an hour, in ${S.tz.replace(/_/g, ' ')} time. Stronger color means more listening; the bars underneath are each column's total. Drag across to zoom in. Tap or hover to read a value.`;
       $('spectrogram').style.minHeight = `${height}px`;
@@ -491,22 +522,26 @@ function renderTaste() {
   let maxStack = 0; for (let k = 0; k < n; k++) { const t = total[k] - rest[k]; if (t > maxStack) maxStack = t; }
   const u = unitFor(maxStack);
   const few = n < 3; // one or two periods: stacked bars read better than an area
-  const norm = (arr) => [...arr].map((x, k) => (share ? (total[k] ? (x / total[k]) * 100 : 0) : x / u.div));
+  // Periods with no listening at all are gaps, not slopes down to zero.
+  const norm = (arr) => [...arr].map((x, k) => (!total[k] ? null : share ? (x / total[k]) * 100 : x / u.div));
   const slots = slotsFor(top), pal = palette();
   const ss = top.map((k, i) => ({ name: ad.name(k), key: k, slot: slots.get(k), data: norm(series[i]) }));
   const fmtY = share ? (x) => (x > 0 && x < 1 ? '<1%' : `${Math.round(x)}%`) : u.fmt;
   const fmtTip = share ? fmtY : (x) => valText(x * u.div, x); // tooltips are exact: minutes under an hour
   const host = $('taste');
+  const narrowTaste = host.clientWidth < 600;
+  host.style.height = narrowTaste ? `${300 + 22 * Math.ceil((ss.length + (share ? 1 : 0)) / 2)}px` : '';
   host.setAttribute('role', 'img');
   host.setAttribute('aria-label', top.length ? `Stacked chart of your top ${ss.length} artists over time, led by ${ss.slice(0, 3).map(x => (x.name.length > 30 ? `${x.name.slice(0, 29)}…` : x.name)).join(', ')}. The table below has the numbers.` : 'No listening in this selection.');
   chart(host, {
     aria: { enabled: false },
-    legend: { type: 'scroll', top: 0, left: 0, right: 0, data: [...ss.map(s => s.name), ...(share ? ['Everyone else'] : [])], pageIconSize: 14, selectedMode: false, textStyle: { width: 150, overflow: 'truncate' }, tooltip: { show: true } },
-    grid: { top: 40, left: 8, right: 16, bottom: 8, containLabel: true },
+    legend: { type: narrowTaste ? 'plain' : 'scroll', top: 0, left: 0, right: 0, data: [...ss.map(s => s.name), ...(share ? ['Everyone else'] : [])], pageIconSize: 14, selectedMode: false, textStyle: { width: narrowTaste ? 120 : 150, overflow: 'truncate' } },
+    grid: { top: narrowTaste ? 22 * Math.ceil((ss.length + (share ? 1 : 0)) / 2) + 16 : 40, left: 8, right: 16, bottom: 8, containLabel: true },
     tooltip: {
       trigger: 'axis', axisPointer: { type: 'line', lineStyle: { color: cssVar('--ink-2'), type: 'solid', width: 1 } },
       formatter: (ps) => {
-        const k = ps[0].dataIndex, rows = ps.filter(p => p.seriesIndex < ss.length && p.value > 0).sort((x, y) => y.value - x.value);
+        const k = ps[0].dataIndex; if (!total[k]) return tipHtml([[list[k].label], ['No listening']]);
+        const rows = ps.filter(p => p.seriesIndex < ss.length && p.value > 0).sort((x, y) => y.value - x.value);
         const nm = (t) => (t.length > 40 ? `${t.slice(0, 39)}…` : t);
         return tipHtml([[list[k].label]]) + rows.map(p => `<div class="tt-r"><span class="tt-k c${ss[p.seriesIndex].slot}"></span><b>${esc(fmtTip(p.value))}</b> <span>${esc(nm(p.seriesName))}</span></div>`).join('')
           + `<div class="tt-r"><span class="tt-k c9"></span><b>${esc(share ? fmtY(total[k] ? (rest[k] / total[k]) * 100 : 0) : fmtTip(rest[k] / u.div))}</b> <span>everyone else</span></div>`;
@@ -522,11 +557,11 @@ function renderTaste() {
     ...(share ? [few
       ? { name: 'Everyone else', type: 'bar', stack: 'all', data: norm(rest), barMaxWidth: 64, itemStyle: { color: cssVar('--other') }, silent: true }
       : { name: 'Everyone else', type: 'line', stack: 'all', symbol: 'none', data: norm(rest), lineStyle: { width: 1, color: cssVar('--page') }, areaStyle: { color: cssVar('--other'), opacity: 0.9 }, itemStyle: { color: cssVar('--other') }, silent: true }] : [])],
-  }, { click: (p) => { const s = ss[p.seriesIndex]; if (s) toggle('artist', s.key); } });
+  }, { click: (p) => { const s = ss[p.seriesIndex]; if (s) tapGate(`taste:${s.key}`, p, () => toggle('artist', s.key)); } });
   setTable('taste', () => ({
     columns: [g === 'day' ? 'Day' : g === 'week' ? 'Week' : 'Month', ...ss.map(s => s.name), 'Everyone else'],
     rows: list.map((x, k) => [{ text: x.label, onClick: () => setRange(Math.max(x.a, v.minDay), Math.min(x.b, v.maxDay)), title: 'Zoom to this period' },
-      ...ss.map(s => ({ text: fmtTip(s.data[k]), onClick: () => toggle('artist', s.key), title: `Filter by ${s.name}` })), share ? fmtY(total[k] ? (rest[k] / total[k]) * 100 : 0) : fmtTip(rest[k] / u.div)]),
+      ...ss.map(s => ({ text: fmtTip(s.data[k] ?? 0), onClick: () => toggle('artist', s.key), title: `Filter by ${s.name}` })), share ? fmtY(total[k] ? (rest[k] / total[k]) * 100 : 0) : fmtTip(rest[k] / u.div)]),
   }));
 }
 
@@ -550,7 +585,7 @@ function renderWeek() {
       { type: 'heatmap', data, itemStyle: { borderColor: cssVar('--page'), borderWidth: 2, borderRadius: 3 }, emphasis: { itemStyle: { borderColor: cssVar('--ink') } } },
       { type: 'heatmap', data: blank, itemStyle: { color: cssVar('--cell-empty'), borderColor: cssVar('--page'), borderWidth: 2, borderRadius: 3 }, silent: true, tooltip: { show: false } },
     ],
-  }, { click: (p) => { if (p.seriesIndex !== 0 || p.value[2] <= 0) return; (S.f.sets.dow ||= new Set()).add(p.value[1]); (S.f.sets.hour ||= new Set()).add(p.value[0]); render(); } });
+  }, { click: (p) => { if (p.seriesIndex !== 0 || p.value[2] <= 0) return; tapGate(`week:${p.value[0]}:${p.value[1]}`, p, () => { (S.f.sets.dow ||= new Set()).add(p.value[1]); (S.f.sets.hour ||= new Set()).add(p.value[0]); render(); }); } });
   const both = (d, h) => { (S.f.sets.dow ||= new Set()).add(d); (S.f.sets.hour ||= new Set()).add(h); render(); };
   setTable('week', () => ({ columns: ['Day', ...Array.from({ length: 24 }, (_, h) => hourName(h))], rows: DOW.map((d, i) => [{ text: d, onClick: () => toggle('dow', i), title: `Filter by ${d}` },
     ...Array.from({ length: 24 }, (_, h) => { const x = valOf(ms[i * 24 + h], pl[i * 24 + h]); return x > 0 ? { text: shortVal(x), onClick: () => both(i, h), title: `Filter by ${d}, ${hourName(h)}` } : '0'; })]) }));
@@ -572,7 +607,7 @@ function renderCalendar() {
   const w = host.clientWidth || 600;
   // Wide: weeks run left to right. Narrow: weeks run down the page, so cells stay square and labels readable.
   const vertical = w < 700;
-  const cell = vertical ? Math.max(14, Math.min(18, Math.floor((w - 60) / 7))) : Math.max(10, Math.min(24, Math.floor((w - 50) / 54)));
+  const cell = vertical ? Math.max(14, Math.min(26, Math.floor((w - 60) / 7))) : Math.max(10, Math.min(24, Math.floor((w - 50) / 54)));
   host.style.height = vertical ? `${cell * 54 + 90}px` : `${cell * 7 + 84}px`;
   host.setAttribute('role', 'img'); host.setAttribute('aria-label', `Calendar of ${y}, one square per day. The table below lists each day.`);
   chart(host, {
@@ -580,14 +615,14 @@ function renderCalendar() {
     tooltip: { formatter: (p) => { const d = parseIso(p.value[0]); return tipHtml(tipFor(longDay(d), ms[d - d0], pl[d - d0], [['Click to zoom to this day']])); } },
     visualMap: heatScale(max, (x) => valText(isPlays() ? 0 : x, isPlays() ? x : 0), { left: vertical ? 'center' : 34, bottom: 0, min: 1e-9 }),
     calendar: {
-      range: String(y), left: vertical ? 40 : 34, right: vertical ? null : 8, top: vertical ? 30 : 24, cellSize: [cell, cell], orient: vertical ? 'vertical' : 'horizontal',
+      range: String(y), left: vertical ? Math.max(40, Math.round((w - cell * 7) / 2)) : 40, right: vertical ? null : 8, top: vertical ? 30 : 24, cellSize: [cell, cell], orient: vertical ? 'vertical' : 'horizontal',
       itemStyle: { color: cssVar('--cell-empty'), borderColor: cssVar('--page'), borderWidth: 2 },
       splitLine: { show: false }, yearLabel: { show: false },
-      dayLabel: { firstDay: 1, nameMap: ['S', 'M', 'T', 'W', 'T', 'F', 'S'], color: cssVar('--ink-2'), fontSize: 12 },
+      dayLabel: { firstDay: 1, nameMap: vertical ? ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'] : ['Sun', 'Mon', '', 'Wed', '', 'Fri', ''], color: cssVar('--ink-2'), fontSize: 12 },
       monthLabel: { color: cssVar('--ink-2'), fontSize: 12, ...(vertical ? { position: 'start', margin: 8 } : {}) },
     },
     series: [{ type: 'heatmap', coordinateSystem: 'calendar', data }],
-  }, { click: (p) => { const d = parseIso(p.value[0]); setRange(d, d); } });
+  }, { click: (p) => { const d = parseIso(p.value[0]); tapGate(`cal:${d}`, p, () => setRange(d, d)); } });
   setTable('calendar', () => ({ columns: ['Day', isPlays() ? 'Plays' : 'Time'], rows: data.map(([d, x]) => [{ text: fmtDay(parseIso(d)), onClick: () => setRange(parseIso(d), parseIso(d)), title: 'Zoom to this day' }, valText(isPlays() ? 0 : x, isPlays() ? x : 0)]) }));
 }
 
@@ -611,8 +646,8 @@ function renderDiscover() {
   const seen = new Uint8Array(ad.size), msBy = new Float64Array(ad.size), plBy = new Uint32Array(ad.size);
   for (let j = 0; j < idx.length; j++) { const i = idx[j], k = ad.col[i]; seen[k] = 1; msBy[k] += v.ms[i]; if (v.ms[i] >= S.thr) plBy[k]++; }
   // The export's first 30 days are left out everywhere here: at the start, every artist looks new.
-  const warm = v.minDay + 30;
-  const c0 = civil(warm), firstMonth = c0.y * 12 + c0.m - 1;
+  const c0 = civil(v.minDay + 30), firstMonth = c0.y * 12 + c0.m; // first whole month after the warm-up
+  const warm = daysFrom(Math.floor(firstMonth / 12), (firstMonth % 12) + 1, 1);
   const ca = civil(a), cb = civil(b), m0 = Math.max(firstMonth, ca.y * 12 + ca.m - 1), m1 = cb.y * 12 + cb.m - 1;
   const count = new Uint32Array(Math.max(0, m1 - m0 + 1)), finds = [];
   for (let k = 0; k < ad.size; k++) {
@@ -625,6 +660,8 @@ function renderDiscover() {
   const none = !finds.length;
   const months = Array.from({ length: count.length }, (_, i) => { const m = m0 + i, y = Math.floor(m / 12), mo = (m % 12) + 1; return { a: daysFrom(y, mo, 1), b: daysFrom(mo === 12 ? y + 1 : y, mo === 12 ? 1 : mo + 1, 1) - 1, label: `${MONTHS[mo - 1]} ${y}` }; });
   const host = $('discover');
+  host.style.height = none ? '120px' : '';
+  document.querySelector('details.tbl[data-for="discover"]').classList.toggle('hide', none);
   host.setAttribute('role', 'img'); host.setAttribute('aria-label', 'Bar chart of new artists per month. The table below has the numbers.');
   chart(host, {
     aria: { enabled: false },
@@ -634,13 +671,13 @@ function renderDiscover() {
     yAxis: { type: 'value', minInterval: 1, show: !none },
     graphic: none ? [{ type: 'text', left: 'center', top: 'middle', style: { text: 'No new artists in this selection.', fill: cssVar('--ink-2'), fontSize: 14, fontFamily: cssVar('--font-ui') } }] : [],
     series: [{ type: 'bar', data: none ? [] : [...count], barMaxWidth: 24, itemStyle: { color: cssVar('--series'), borderRadius: [4, 4, 0, 0] } }],
-  }, { click: (p) => { const m = months[p.dataIndex]; setRange(Math.max(m.a, v.minDay), Math.min(m.b, v.maxDay)); } });
+  }, { click: (p) => { const m = months[p.dataIndex]; tapGate(`disc:${m.a}`, p, () => setRange(Math.max(m.a, v.minDay), Math.min(m.b, v.maxDay))); } });
   setTable('discover', () => ({ columns: ['Month', 'New artists'], rows: months.map((m, i) => [{ text: m.label, onClick: () => setRange(Math.max(m.a, v.minDay), Math.min(m.b, v.maxDay)), title: 'Zoom to this month' }, fmtInt(count[i])]) }));
   finds.sort((x, y) => valOf(msBy[y], plBy[y]) - valOf(msBy[x], plBy[x]));
   const set = S.f.sets.artist;
   barList($('l-finds'), {
     items: finds.slice(0, 8).map(k => ({ key: k, name: ad.name(k), sub: `first played ${fmtDay(v.artistFirst[k])}`, value: valOf(msBy[k], plBy[k]), valueText: valText(msBy[k], plBy[k]), ms: msBy[k], plays: plBy[k], active: !!set && set.has(k) })),
-    onPick: (k) => toggle('artist', k), empty: 'No first-time artists in this selection.',
+    onPick: (k) => toggle('artist', k), empty: 'No new artists in this selection.',
     tipLines: (it) => tipFor(it.name, it.ms, it.plays, [[it.sub], ['Click to filter by this artist']]),
   });
 }
@@ -683,7 +720,7 @@ function renderTreemap() {
     series: [{
       type: 'treemap', name: 'All artists', data, top: 34, left: 0, right: 0, bottom: 0, roam: false, nodeClick: 'zoomToNode', leafDepth: 1, squareRatio: 1.2, drillDownIcon: '',
       breadcrumb: { show: true, top: 0, left: 0, height: 28, emptyItemWidth: 0, itemStyle: { color: cssVar('--surface-2'), borderColor: cssVar('--line'), textStyle: { color: cssVar('--ink'), fontSize: 13 } } },
-      label: { show: true, formatter: '{b}', color: '#ffffff', fontSize: 13, overflow: 'truncate', textShadowColor: 'rgba(0,0,0,0.6)', textShadowBlur: 4 },
+      label: { show: true, formatter: (p) => (p.data?.ms != null ? `${p.name}\n${valText(p.data.ms, p.data.pl)}` : p.name), lineHeight: 16, color: '#ffffff', fontSize: 13, overflow: 'truncate', textShadowColor: 'rgba(0,0,0,0.6)', textShadowBlur: 4 },
       upperLabel: { show: true, height: 24, color: '#ffffff', textShadowColor: 'rgba(0,0,0,0.6)', textShadowBlur: 4 },
       itemStyle: { borderColor: cssVar('--page'), borderWidth: 2, gapWidth: 2 },
       levels: [
@@ -692,7 +729,7 @@ function renderTreemap() {
         { itemStyle: { gapWidth: 1 } },
       ],
     }],
-  }, { click: (p) => { if (p.data?.dim === 'song') toggle('song', p.data.key); } });
+  }, { click: (p) => { if (p.data?.dim === 'song') tapGate(`tm:${p.data.key}`, p, () => toggle('song', p.data.key)); } });
   setTable('treemap', () => {
     const rows = [];
     for (const [ar, A] of topA.slice(0, 25)) for (const [al, B] of [...A.albums.entries()].sort((x, y) => val(y[1]) - val(x[1])).slice(0, 5)) {
@@ -710,7 +747,7 @@ function renderPivot() {
   if (rd.ordered) rows.sort((a, b) => a - b);
   const cg = totals(ck);
   const cols = []; for (let k = cd.ordered ? cd.from : 0; k < cd.size; k++) if (cg.any[k]) cols.push(k);
-  if (!cd.ordered) cols.sort((a, b) => cg.ms[b] - cg.ms[a]);
+  if (!cd.ordered) cols.sort((a, b) => valOf(cg.ms[b], cg.plays[b]) - valOf(cg.ms[a], cg.plays[a]));
   const rpos = new Int32Array(rd.size).fill(-1); rows.forEach((k, i) => { rpos[k] = i; });
   const cpos = new Int32Array(cd.size).fill(-1); cols.forEach((k, i) => { cpos[k] = i; });
   const ms = rows.map(() => new Float64Array(cols.length)), pl = rows.map(() => new Uint32Array(cols.length));
@@ -758,7 +795,10 @@ function renderLog() {
   $('log').replaceChildren(thead, body);
   $('loghint').textContent = `${fmtInt(idx.length)} streams match. Times are in ${S.tz.replace(/_/g, ' ')}.`;
   $('logmore').classList.toggle('hide', n >= idx.length);
-  $('logmore').onclick = () => { S.logN += 200; renderLog(); };
+  $('logmore').onclick = () => {
+    const had = S.logN; S.logN += 200; renderLog();
+    const row = $('log').querySelectorAll('tbody tr')[had]; if (row) { row.tabIndex = -1; row.focus(); } else $('log').closest('[tabindex]')?.focus();
+  };
 }
 const fmtClock = (ms) => { const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
 
@@ -834,7 +874,11 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--filth', g
 (async () => {
   const ds = await loadDataset();
   if (ds && ds.version === 2) { S.saved = true; start(ds); }
-  else { if (ds) clearDataset().catch(() => {}); $('welcome').classList.remove('hide'); }
+  else {
+    if (ds) clearDataset().catch(() => {});
+    $('welcome').classList.remove('hide');
+    try { if (sessionStorage.getItem('removed')) { sessionStorage.removeItem('removed'); $('progress').textContent = 'Removed. Your listening history is no longer stored in this browser.'; } } catch { /* storage off */ }
+  }
 })();
 // Test hook (only with ?test): access to state for the test suite.
 if (TEST) window.__LHE = {

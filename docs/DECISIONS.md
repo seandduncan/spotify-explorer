@@ -16,14 +16,17 @@ Calls made while building the explorer without stopping to ask. Each one can be 
 ## Counting
 - A stream's time is when it **started**: the export's `ts` is when it ended, so start = end − length played (rounded up to the whole second).
 - A "play" is a stream of 30 seconds or more, which matches Spotify's own royalty rule. The header lets you change it (any length, 30 s, 1 min, 2 min).
-- Exact duplicate rows (same end time, track and length) are dropped. Your export had about 1,100.
+- Exact duplicate rows (same end time, track and length) are dropped. Real exports often contain a few hundred to a thousand of them.
 - Music is shown by default. Podcasts and audiobooks are separate toggles, because a single audiobook can outweigh months of music.
-- **Skipped** counts a stream if Spotify marked it skipped *or* it ended with Next. Counting only Next gave 9% on your data; Spotify's own flag gives a fuller picture.
+- **Skipped** counts a stream if Spotify marked it skipped *or* it ended with Next. Counting only Next misses most skips that Spotify itself records.
 - **Discoveries** leave out the first 30 days of the export (everything looks new at the start), and streams of 0 ms don't count as hearing an artist.
-- Songs are keyed by name + artist, so the same song on a single and an album counts once.
+- Songs are keyed by name + artist, so the same song on a single and an album counts once. Each song takes its artist name from its first stream; Spotify occasionally credits the same track differently, which shifts a handful of streams.
+- "Biggest day" adds up every stream that day, so two devices playing at once can push a day past 24 hours. It is left as is because it is what Spotify recorded.
+- On touch screens, the first tap on a chart reads the value and a second tap on the same mark filters. A mouse click filters at once. The top lists filter on the first tap, since their names and values are already visible.
+- When only podcasts or only audiobooks are shown, the lists say shows and episodes (or books and chapters) and the albums list is hidden.
 
 ## Time zone
-- You picked America/New_York. The site now defaults to **the browser's own time zone** (which is New York for you at home), falling back to New York if the browser doesn't report one. Anyone else who uses the site gets their own zone. You can change it in the header; it is remembered.
+- The site defaults to **the browser's own time zone**, falling back to America/New_York if the browser doesn't report one. Each visitor gets their own zone. It can be changed in the header and is remembered.
 
 ## Layout and interaction
 - Filters live in the URL, so Back undoes a filter and a link reopens the same view. The URL carries a short id of the export, so a link made from one export never applies name filters to another.
@@ -32,5 +35,5 @@ Calls made while building the explorer without stopping to ask. Each one can be 
 - Every chart has a "Show as a table" view whose rows can be clicked to filter.
 
 ## Left for later
-- Charts below the fold are still drawn on every filter change. A full redraw takes about 200–280 ms on a laptop with your data; drawing off-screen charts only when they scroll into view would help on older phones.
+- Charts below the fold are still drawn on every filter change. With a ten-year export a filter change settles in about 150–380 ms on a laptop; drawing off-screen charts only when they scroll into view would help on older phones.
 - Clicking the same item on and off many times adds a history entry each time.
