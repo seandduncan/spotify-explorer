@@ -1,0 +1,9 @@
+// Cloudflare Workers static site: serves the explorer in web/ (no build step, no server code).
+// Your listening data never reaches the server: you load the export in the page and it stays in your browser.
+{
+  "name": "spotify-explorer",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": "./web"
+  }
+}

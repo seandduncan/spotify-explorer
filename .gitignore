@@ -1,0 +1,6 @@
+*.zip
+Streaming_History_*.json
+my_spotify_data*/
+node_modules/
+out/
+.wrangler/

@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Listening History Explorer</title>
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23191919'/%3E%3Cpath d='M3 12V8M6 12V4M9 12V6M12 12V9' stroke='%23338ced' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/app.css">
+</head><body>
+<header class="top">
+  <div class="brand"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 12V8M6 12V4M9 12V6M12 12V9" /></svg><span>Listening History Explorer</span></div>
+  <div id="dsinfo" class="dsinfo"></div>
+  <div class="tools">
+    <div class="seg" id="metric" role="radiogroup" aria-label="Measure">
+      <button type="button" data-v="ms" aria-pressed="true">Time</button><button type="button" data-v="plays" aria-pressed="false">Plays</button>
+    </div>
+    <label class="sel">Count a play at <select id="thr"><option value="0">any length</option><option value="30000" selected>30 s+</option><option value="60000">1 min+</option><option value="120000">2 min+</option></select></label>
+    <label class="sel">Time zone <select id="tz"></select></label>
+    <button type="button" id="theme" class="ghost" >Light mode</button>
+    <button type="button" id="importBtn" class="ghost">Import…</button>
+  </div>
+</header>
+
+<main id="app">
+  <section id="welcome" class="welcome hide">
+    <h1>Your whole listening history, sliced any way you like.</h1>
+    <p>Drop the <b>my_spotify_data.zip</b> file from Spotify's <i>Extended streaming history</i> download here, or pick it (or the JSON files inside it). It is read in this browser and saved here for next time. It is never uploaded anywhere.</p>
+    <label class="drop" id="drop"><input type="file" id="file" accept=".zip,.json,application/zip,application/json" multiple><span>Choose the export zip or drop it here</span></label>
+    <label class="sel chk remember"><input type="checkbox" id="remember"> Remember it on this device, so I don't have to import again (kept only in this browser)</label>
+    <p id="progress" class="progress" aria-live="polite"></p>
+  </section>
+
+  <section id="dash" class="hide">
+    <div class="filters">
+      <div class="frow">
+        <div class="seg" id="presets" aria-label="Date range"></div>
+        <label class="sel">From <input type="date" id="from"></label>
+        <label class="sel">To <input type="date" id="to"></label>
+        <div class="seg" id="kinds" aria-label="Type"></div>
+        <div class="search"><input type="search" id="q" placeholder="Find an artist, album or song…" autocomplete="off" aria-label="Find an artist, album or song"><div id="qres" class="qres hide"></div></div>
+      </div>
+      <div class="frow chips" id="chips"></div>
+    </div>
+
+    <div class="kpis" id="kpis"></div>
+
+    <article class="card">
+      <header><h2>Over time</h2><p class="hint">Drag across bars to zoom into a date range. Click a bar to zoom into it.</p>
+        <div class="seg sm" id="gran"></div></header>
+      <div id="timeline" class="tl"></div>
+    </article>
+
+    <div class="grid2">
+      <article class="card"><header><h2>Day of week × hour</h2><p class="hint">Click a cell, row or column to filter.</p></header><div id="dowhour" class="scrollx"></div></article>
+      <article class="card"><header><h2>Year × month</h2><p class="hint">Click a cell, row or column to filter.</p></header><div id="yearmonth" class="scrollx"></div></article>
+    </div>
+
+    <div class="grid3">
+      <article class="card"><header><h2>Top artists</h2><button class="more ghost sm" data-list="artist">Show 100</button></header><div id="l-artist" class="list"></div></article>
+      <article class="card"><header><h2>Top albums</h2><button class="more ghost sm" data-list="album">Show 100</button></header><div id="l-album" class="list"></div></article>
+      <article class="card"><header><h2>Top songs</h2><button class="more ghost sm" data-list="song">Show 100</button></header><div id="l-song" class="list"></div></article>
+    </div>
+
+    <article class="card">
+      <header><h2>Breakdown</h2>
+        <div class="pivotctl">
+          <label class="sel">Rows <select id="prow"></select></label>
+          <label class="sel">Columns <select id="pcol"></select></label>
+          <label class="sel">Show <select id="pn"><option>15</option><option selected>25</option><option>50</option><option>100</option></select></label>
+          <label class="sel chk"><input type="checkbox" id="pshare"> Each row as % of its total</label>
+        </div></header>
+      <div id="pivot" class="scrollx"></div>
+    </article>
+
+    <div class="grid3">
+      <article class="card"><header><h2>Platform</h2></header><div id="l-platform" class="list"></div></article>
+      <article class="card"><header><h2>Device</h2></header><div id="l-device" class="list"></div></article>
+      <article class="card"><header><h2>Country</h2></header><div id="l-country" class="list"></div></article>
+      <article class="card"><header><h2>How plays started</h2></header><div id="l-rstart" class="list"></div></article>
+      <article class="card"><header><h2>How plays ended</h2></header><div id="l-rend" class="list"></div></article>
+      <article class="card"><header><h2>Shuffle</h2></header><div id="l-shuffle" class="list"></div></article>
+    </div>
+
+    <article class="card">
+      <header><h2>Plays</h2><p class="hint" id="loghint"></p>
+        <div class="seg sm" id="logorder"><button type="button" data-v="new" aria-pressed="true">Newest</button><button type="button" data-v="old" aria-pressed="false">Oldest</button><button type="button" data-v="long" aria-pressed="false">Longest</button></div></header>
+      <div class="scrollx"><table class="log" id="log"></table></div>
+      <button type="button" class="ghost sm" id="logmore">Show more</button>
+    </article>
+    <footer class="foot"><span id="savednote"></span> <button type="button" class="link" id="forget">Remove it from this browser</button> <button type="button" class="link" id="saveNow">Remember it on this device</button></footer>
+  </section>
+</main>
+<input type="file" id="file2" accept=".zip,.json,application/zip,application/json" multiple hidden>
+<div id="busy" class="busy hide" aria-live="polite"></div>
+<script type="module" src="js/app.js"></script>
+</body></html>
