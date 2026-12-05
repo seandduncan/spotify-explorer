@@ -165,16 +165,17 @@ export function sparkline(vals) {
 }
 
 // Plain table from {columns, rows} for the "Show as a table" views.
-export function dataTable(host, { columns, rows }, fk = host.id) {
+export function dataTable(host, { columns, rows, text = [] }, fk = host.id) {
+  const isNum = (i) => i > 0 && !text.includes(i);
   const t = el('table', { class: 'dtable' });
-  const hr = el('tr'); columns.forEach((c, i) => hr.append(el('th', { scope: 'col', class: i ? 'num' : null }, c)));
+  const hr = el('tr'); columns.forEach((c, i) => hr.append(el('th', { scope: 'col', class: isNum(i) ? 'num' : null }, c)));
   const th = el('thead'); th.append(hr); t.append(th);
   const tb = el('tbody');
   for (const r of rows) {
     const tr = el('tr');
     r.forEach((x, i) => {
       const ri = tb.children.length;
-      const td = el('td', { class: i ? 'num' : null });
+      const td = el('td', { class: isNum(i) ? 'num' : null });
       if (x && typeof x === 'object') { const b = el('button', { type: 'button', class: 'tlink', title: x.title || null, 'aria-label': x.title ? `${x.text}: ${x.title}` : null, 'data-fk': `tbl:${fk}:${ri}:${i}` }, x.text); b.onclick = x.onClick; td.append(b); }
       else td.textContent = String(x);
       tr.append(td);

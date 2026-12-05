@@ -285,7 +285,7 @@ async function flowsSuite() {
     await p.fill('#wPaste', [...top.map(id => `https://open.spotify.com/track/${id}?si=abc`), 'A song that is not there - Nobody'].join('\n'));
     await p.click('#wGo'); await settle(p);
     const sum = await p.textContent('#wSummary');
-    check('flows.wrapped-compare', /listed 21 songs; 20 are in your export/.test(sum) && /(19|20) of them make your own top 21/.test(sum) && /1 line was not found/.test(sum), sum);
+    check('flows.wrapped-compare', /listed 21 songs; 20 are in your export/.test(sum) && /(19|20) of them make your own top 20/.test(sum) && /1 line was not found/.test(sum), sum);
     check('flows.wrapped-local-only', p.outside.length === 0);
   }
   // forget clears storage and returns to the welcome screen

@@ -9,22 +9,24 @@ import { daysFrom, civil, MONTHS } from './data.js';
 
 const TRACK_RE = /(?:open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\/|spotify:track:)([A-Za-z0-9]+)/;
 
-// Lines -> [{line, id?, title?, artist?}] in order, at most 100 (the playlist's length).
+// Lines -> [{line, id?, text?, splits?}] in order, at most 100 (the playlist's length). out.extra counts lines past 100.
 export function parseList(text) {
-  const out = [];
+  const out = []; out.extra = 0;
   for (const raw of String(text || '').split(/\r?\n/)) {
     const line = raw.trim(); if (!line) continue;
+    if (out.length >= 100) { out.extra++; continue; }
     const m = TRACK_RE.exec(line);
     if (m) out.push({ line, id: m[1] });
     else {
       // "Song - Artist", "Song – Artist", "Song by Artist", or a tab between them; a leading "1." rank is ignored.
       // Titles can contain " - " themselves, so every split point is tried when matching.
-      const t = line.replace(/^\d+[.)]\s+/, '');
+      // Spreadsheet rows ("1<tab>Song<tab>Artist") use their first two text columns.
+      const cols = line.split('\t').map(x => x.trim()).filter(x => x && !/^#?\d+[.)]?$/.test(x));
+      const t = cols.length >= 2 ? `${cols[0]}\t${cols[1]}` : line.replace(/^#?\d+[.)]?\s+/, '');
       const splits = [];
       for (const m2 of t.matchAll(/\s+(?:[-–—]|by)\s+|\t+/gi)) splits.push([t.slice(0, m2.index).trim(), t.slice(m2.index + m2[0].length).trim()]);
       out.push({ line, text: t, splits, title: splits.length ? splits[splits.length - 1][0] : t, artist: splits.length ? splits[splits.length - 1][1] : '' });
     }
-    if (out.length >= 100) break;
   }
   return out;
 }
@@ -52,7 +54,8 @@ export function matchList(ds, list) {
     let song = -1;
     if (it.id) song = byId.get(it.id) ?? -1;
     else for (const [ti, ar] of it.splits || []) { const x = byName.get(`${ti.toLowerCase()}\u0001${ar.toLowerCase()}`); if (x != null) { song = x; break; } }
-    if (song < 0 && !it.id) { const t = byTitle.get((it.text || '').toLowerCase()); if (t != null && t >= 0) song = t; }
+    // Last try: a song name that appears only once in the export (the whole line, or the part before each separator)
+    if (song < 0 && !it.id) for (const cand of [it.text || '', ...(it.splits || []).map(x => x[0])]) { const t = byTitle.get(cand.toLowerCase()); if (t != null && t >= 0) { song = t; break; } }
     return { ...it, rank: i + 1, song };
   });
 }
@@ -80,11 +83,17 @@ export function rankings(v, year, cutoffDay, thr, metric) {
 // Plain-language summary numbers for matched songs.
 export function compare(matched, R) {
   const found = matched.filter(m => m.song >= 0);
-  const inTop = found.filter(m => (R.wRank.get(m.song) || Infinity) <= matched.length).length;
-  const gaps = found.map(m => Math.abs((R.wRank.get(m.song) || 999) - m.rank));
+  const n = found.length;
+  const inTop = found.filter(m => (R.wRank.get(m.song) || Infinity) <= n).length;
+  const yTop = found.filter(m => (R.yRank.get(m.song) || Infinity) <= n).length;
+  const ranked = found.filter(m => R.wRank.has(m.song));
+  const gaps = ranked.map((m, i) => Math.abs(R.wRank.get(m.song) - m.rank));
   const medianGap = gaps.length ? gaps.slice().sort((x, y) => x - y)[Math.floor(gaps.length / 2)] : null;
   const listed = new Set(found.map(m => m.song));
-  const missing = R.wOrder.slice(0, Math.max(10, matched.length)).filter(s => !listed.has(s));
+  const missing = n ? R.wOrder.slice(0, Math.max(10, n)).filter(s => !listed.has(s)) : [];
+  // Songs Wrapped put much higher than your plays did (or that don't rank in your plays at all)
+  const higher = found.map(m => ({ song: m.song, rank: m.rank, yours: R.wRank.get(m.song) || null }))
+    .filter(x => x.yours == null || x.yours - x.rank >= 5).sort((a, b) => ((b.yours ?? 1e6) - b.rank) - ((a.yours ?? 1e6) - a.rank));
   // Spearman's rank correlation over the matched songs, ranks taken within that set.
   let rho = null;
   if (found.length >= 5) {
@@ -94,7 +103,7 @@ export function compare(matched, R) {
     const n = found.length; let d2 = 0; found.forEach((_, i) => { d2 += (i + 1 - rr[i]) ** 2; });
     rho = 1 - (6 * d2) / (n * (n * n - 1));
   }
-  return { found: found.length, unmatched: matched.length - found.length, inTop, medianGap, missing, rho };
+  return { found: n, unmatched: matched.length - n, unranked: n - ranked.length, inTop, yTop, medianGap, missing, higher, rho };
 }
 
 export const cutoffLabel = (d) => { const c = civil(d); return `${MONTHS[c.m - 1]} ${c.d}`; };
