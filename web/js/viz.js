@@ -40,6 +40,8 @@ function base() {
 function merge(opt) {
   const b = base();
   const out = { ...b, ...opt };
+  // Axes and legends come from the base only when the chart has them (a treemap or calendar has neither).
+  for (const k of ['xAxis', 'yAxis', 'legend']) if (!opt[k]) delete out[k];
   for (const k of ['xAxis', 'yAxis']) {
     if (!opt[k]) continue;
     const m = (x) => ({ ...b[k], ...x, axisLabel: { ...b[k].axisLabel, ...(x.axisLabel || {}) }, axisLine: { ...b[k].axisLine, ...(x.axisLine || {}) }, splitLine: { ...b[k].splitLine, ...(x.splitLine || {}) } });
@@ -56,6 +58,7 @@ export function chart(host, opt, events = {}) {
   let c = charts.get(host);
   if (!c || c.isDisposed()) { c = echarts.init(host, null, { renderer: 'canvas' }); charts.set(host, c); }
   c.off('click'); c.off('datazoom'); c.off('legendselectchanged');
+  if (Math.abs(c.getWidth() - host.clientWidth) > 1 || Math.abs(c.getHeight() - host.clientHeight) > 1) c.resize();
   c.setOption(merge(opt), { notMerge: true });
   for (const [ev, fn] of Object.entries(events)) c.on(ev, fn);
   return c;

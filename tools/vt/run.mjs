@@ -112,7 +112,8 @@ async function errorsSuite() {
   // damaged settings
   const d = await page({ storage: { theme: 'neon', thr: 'abc', tz: 'Mars/Olympus', metric: '{' } });
   await load(d);
-  check('errors.damaged-settings', d.errors.length === 0 && (await d.$eval('#tz', s => s.value)) === 'America/New_York', d.errors.join(' | '));
+  // a bad saved zone falls back to the browser's own zone
+  check('errors.damaged-settings', d.errors.length === 0 && (await d.$eval('#tz', s => s.value)) === 'America/Los_Angeles', d.errors.join(' | ') || await d.$eval('#tz', s => s.value));
   await d.ctx.close();
 
   // bad files: each must end in a plain message, on the welcome screen, with no page error
@@ -148,9 +149,9 @@ function reference(rowsFile, tz = 'America/New_York', thr = 30000, keep = null) 
   let ms = 0, plays = 0; const years = {}, dh = new Array(168).fill(0), art = new Map();
   const dayOf = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
   for (const r of rows) {
-    if (keep && !keep(r, dayOf.format(new Date(Date.parse(r.ts) - Math.round(r.ms_played / 1000) * 1000)))) continue;
+    if (keep && !keep(r, dayOf.format(new Date(Date.parse(r.ts) - Math.ceil(r.ms_played / 1000) * 1000)))) continue;
     ms += r.ms_played; if (r.ms_played >= thr) plays++;
-    const start = Date.parse(r.ts) - Math.round(r.ms_played / 1000) * 1000;
+    const start = Date.parse(r.ts) - Math.ceil(r.ms_played / 1000) * 1000;
     const p = Object.fromEntries(f.formatToParts(new Date(start)).map(x => [x.type, x.value]));
     years[p.year] = (years[p.year] || 0) + r.ms_played;
     if (r.ms_played >= thr) dh[DOWS.indexOf(p.weekday) * 24 + (+p.hour % 24)]++;
@@ -159,7 +160,7 @@ function reference(rowsFile, tz = 'America/New_York', thr = 30000, keep = null) 
   return { rows: rows.length, ms, plays, years, dh, top: [...art].sort((a, b) => b[1] - a[1]).slice(0, 5).map(x => x[0]), artists: art.size };
 }
 async function dataSuite() {
-  const p = await page();
+  const p = await page({ storage: { tz: 'America/New_York' } });
   await load(p);
   const app = await p.evaluate(() => window.__LHE.stats());
   const ref = reference(FIX.replace(/\.zip$/, '.rows.json'));
@@ -238,11 +239,25 @@ async function flowsSuite() {
   await p.goBack(); await settle(p);
   const chipsBack = await p.textContent('#chips');
   check('flows.back-restores', h2 !== h1 && (await p.evaluate(() => location.hash)) === h1 && chipsBack === c1, `${h1} -> ${h2} -> back: ${chipsBack.slice(0, 60)}`);
+  // focus stays on a date preset after it redraws, and on the search box after a pick
+  await p.focus('#presets button:nth-child(3)'); await p.keyboard.press('Enter'); await settle(p);
+  check('flows.focus-kept-preset', await p.evaluate(() => document.activeElement?.dataset?.fk === 'presets:90'), await p.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
+  await p.click('#presets button:nth-child(1)'); await settle(p);
+  await p.fill('#q', 'the'); await p.keyboard.press('ArrowDown');
+  const combo = await p.evaluate(() => ({ exp: document.getElementById('q').getAttribute('aria-expanded'), ad: document.getElementById('q').getAttribute('aria-activedescendant'), focus: document.activeElement.id }));
+  check('flows.search-combobox', combo.exp === 'true' && !!combo.ad && combo.focus === 'q', JSON.stringify(combo));
+  await p.keyboard.press('Escape');
+  check('flows.search-escape-closes', await p.evaluate(() => document.getElementById('q').getAttribute('aria-expanded') === 'false' && document.getElementById('q').value === 'the'));
+  await p.keyboard.press('Escape');
+  // a link from another export does not apply its name filters
+  await p.evaluate(() => { location.hash = '#artist=1&d=zzzzz'; }); await settle(p);
+  check('flows.other-export-link-ignored', !(await p.evaluate(() => window.__LHE.S.f.sets.artist?.size)), await p.evaluate(() => location.hash));
+  await p.evaluate(() => { location.hash = ''; }); await settle(p);
   // chart hosts have short accessible names
   const long = await p.$$eval('[role=img][aria-label]', es => es.filter(e => e.getAttribute('aria-label').length >= 300).map(e => e.id));
   check('flows.chart-labels-short', long.length === 0, long.join(', '));
   // ECharts tooltips use the page's tooltip classes
-  { const b = await p.locator('#taste').boundingBox(); let found = false;
+  { await p.locator('#taste').scrollIntoViewIfNeeded(); const b = await p.locator('#taste').boundingBox(); let found = false;
     for (let x = 0.2; x < 0.95 && !found; x += 0.15) { await p.mouse.move(b.x + b.width * x, b.y + b.height * 0.7); await p.waitForTimeout(120); found = await p.evaluate(() => [...document.querySelectorAll('.tt-h')].some(e => e.getBoundingClientRect().width > 0)); }
     check('flows.tooltip-classes', found); }
   // forget clears storage and returns to the welcome screen

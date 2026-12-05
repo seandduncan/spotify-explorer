@@ -5,7 +5,8 @@ import { spectrogram } from './spectrogram.js';
 import { echarts, chart, resizeAll, tipHtml, esc, palette, ramp, TEST } from './viz.js';
 
 const $ = (id) => document.getElementById(id);
-const DEFAULT_TZ = 'America/New_York';
+const FALLBACK_TZ = 'America/New_York';
+const DEFAULT_TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || FALLBACK_TZ; } catch { return FALLBACK_TZ; } })();
 const store = {
   get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage off */ } },
@@ -19,7 +20,7 @@ const S = {
   listN: { artist: 10, album: 10, song: 10 }, tasteMode: 'abs', calYear: null,
   logOrder: 'new', logN: 50, tables: {}, colorOf: new Map(),
 };
-try { new Intl.DateTimeFormat('en-US', { timeZone: S.tz }); } catch { S.tz = DEFAULT_TZ; }
+try { S.tz = new Intl.DateTimeFormat('en-US', { timeZone: S.tz }).resolvedOptions().timeZone; } catch { S.tz = DEFAULT_TZ; }
 
 // ---------- theme ----------
 function setTheme(t) { document.documentElement.dataset.theme = t; $('theme').textContent = t === 'dark' ? 'Light mode' : 'Dark mode'; }
@@ -32,7 +33,7 @@ $('theme').onclick = () => {
 // ---------- controls ----------
 function seg(host, options, current, onPick) {
   host.replaceChildren(...options.map(([v, label]) => {
-    const b = el('button', { type: 'button', 'aria-pressed': String(v === current) }, label);
+    const b = el('button', { type: 'button', 'aria-pressed': String(v === current), 'data-fk': `${host.id}:${v}` }, label);
     b.onclick = () => onPick(v);
     return b;
   }));
@@ -50,7 +51,7 @@ $('thr').value = String(S.thr);
 $('thr').onchange = () => { S.thr = +$('thr').value; store.set('thr', S.thr); render(); };
 
 const zones = (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : [DEFAULT_TZ]);
-for (const z of [S.tz, 'America/New_York', 'UTC']) if (!zones.includes(z)) zones.unshift(z);
+for (const z of [S.tz, FALLBACK_TZ, 'UTC']) if (!zones.includes(z)) zones.unshift(z);
 $('tz').replaceChildren(...zones.map(z => el('option', { value: z }, z.replace(/_/g, ' '))));
 $('tz').value = S.tz;
 $('tz').onchange = () => { S.tz = $('tz').value; store.set('tz', S.tz); busy('Recomputing local times…'); setTimeout(() => { S.v = derive(S.ds, S.tz); busy(); render(); }, 20); };
@@ -73,30 +74,34 @@ for (const id of ['prow', 'pcol', 'pn', 'pshare']) $(id).onchange = () => render
 
 // Table views render only when opened.
 for (const d of document.querySelectorAll('details.tbl')) d.addEventListener('toggle', () => { if (d.open) fillTable(d); });
-function fillTable(d) { let t = S.tables[d.dataset.for]; if (typeof t === 'function') t = S.tables[d.dataset.for] = t(); if (t) dataTable(d.querySelector('.tbl-body'), t); }
+function fillTable(d) { let t = S.tables[d.dataset.for]; if (typeof t === 'function') t = S.tables[d.dataset.for] = t(); if (t) dataTable(d.querySelector('.tbl-body'), t, d.dataset.for); }
 function setTable(key, t) { S.tables[key] = t; const d = document.querySelector(`details.tbl[data-for="${key}"]`); if (d?.open) fillTable(d); }
 
 // ---------- import ----------
 function busy(msg) { $('busy').textContent = msg || ''; $('busy').classList.toggle('hide', !msg); }
+let worker = null;
 function importFiles(files) {
   if (!files || !files.length) return;
-  const w = new Worker(new URL('./ingest-worker.js', import.meta.url), { type: 'module' });
-  const say = (m) => { $('progress').textContent = m; busy(m); };
+  worker?.terminate();
+  const w = worker = new Worker(new URL('./ingest-worker.js', import.meta.url), { type: 'module' });
+  const step = (m) => { $('progress').textContent = m; busy(m); };
   const fail = (msg) => {
     w.terminate();
-    if (S.ds) { busy(msg); setTimeout(() => busy(), 6000); } else { busy(); $('progress').textContent = msg; $('welcome').classList.remove('hide'); }
+    if (worker === w) worker = null;
+    if (S.ds) { busy(msg); say(msg); setTimeout(() => { if ($('busy').textContent === msg) busy(); }, 15000); } else { busy(); $('progress').textContent = msg; $('welcome').classList.remove('hide'); }
   };
-  say('Reading your export…');
+  step('Reading your export…');
   w.onmessage = async (e) => {
     const m = e.data;
-    if (m.type === 'progress') say(m.msg);
+    if (worker !== w) return;
+    if (m.type === 'progress') step(m.msg);
     else if (m.type === 'error') fail(m.msg);
     else if (m.type === 'done') {
-      w.terminate();
+      w.terminate(); worker = null;
       const keep = S.ds ? S.saved : $('remember').checked;
       if (keep) await remember(m.data); else { await clearDataset().catch(() => {}); S.saved = false; }
       history.replaceState(null, '', location.pathname + location.search);
-      start(m.data);
+      start(m.data, true);
     }
   };
   w.onerror = (e) => { e.preventDefault(); fail('That file could not be read. Choose the my_spotify_data.zip export, or the JSON files inside it.'); };
@@ -108,7 +113,10 @@ $('importBtn').onclick = () => $('file2').click();
 const drop = $('drop');
 for (const t of ['dragenter', 'dragover']) drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); });
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); importFiles(e.dataTransfer.files); });
+drop.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); drop.classList.remove('over'); importFiles(e.dataTransfer.files); });
+// A file dropped anywhere else is imported too, instead of the browser leaving the page to open it.
+addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+addEventListener('drop', (e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); importFiles(e.dataTransfer.files); } });
 async function remember(ds) {
   busy(`Saving ${fmtInt(ds.n)} plays in this browser…`);
   try { await saveDataset(ds); S.saved = true; } catch (err) { S.saved = false; console.warn('Could not save dataset', err); }
@@ -120,20 +128,24 @@ function footer() {
     : 'Your listening history lives only in this tab. Nothing was uploaded or saved, and closing the tab clears it.';
   $('forget').classList.toggle('hide', !S.saved); $('saveNow').classList.toggle('hide', !!S.saved);
 }
-$('saveNow').onclick = () => remember(S.ds);
+$('saveNow').onclick = async () => { await remember(S.ds); if (S.saved) { $('forget').focus(); say('Saved in this browser.'); } };
 $('forget').onclick = async () => {
   const b = $('forget');
-  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Click again to remove it from this browser'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Remove it from this browser'; }, 5000); return; }
+  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Click again to remove it from this browser'; say('Press again to remove your listening history from this browser.'); setTimeout(() => { delete b.dataset.armed; b.textContent = 'Remove it from this browser'; }, 5000); return; }
   await clearDataset(); S.saved = false; history.replaceState(null, '', location.pathname); location.reload();
 };
 
-function start(ds) {
-  S.ds = ds; searchIndex = null; S.colorOf.clear(); footer(); busy('Working out local times…');
+// A short id for a dataset, kept in the URL so a link (or Back) from one export is never applied to another.
+const dsId = (ds) => { let h = 2166136261 >>> 0; for (const x of [ds.n, ds.cols.end[0], ds.cols.end[ds.n - 1], ds.dims.artists.length, ds.dims.songs.length]) { h ^= x >>> 0; h = Math.imul(h, 16777619) >>> 0; } return h.toString(36).slice(0, 5); };
+function start(ds, fresh = false) {
+  S.ds = ds; S.id = dsId(ds); searchIndex = null; S.colorOf.clear(); footer(); busy('Working out local times…');
   setTimeout(() => {
     S.v = derive(ds, S.tz);
     readHash();
+    const wasHidden = $('dash').classList.contains('hide');
     $('welcome').classList.add('hide'); $('dash').classList.remove('hide');
-    busy(); render();
+    busy(); render({ quiet: true });
+    if (fresh || wasHidden) afterRender(() => { $('headline').focus({ preventScroll: true }); say(`Loaded. ${$('headline').textContent} ${$('subline').textContent}`); });
   }, 20);
 }
 
@@ -144,6 +156,7 @@ function writeHash() {
   if (f.to != null) o.to = isoDay(f.to);
   const k = [...f.kinds].sort().join(''); if (k !== '0') o.k = k;
   for (const [d, set] of Object.entries(f.sets)) if (set.size) o[d] = [...set].join('.');
+  if (Object.keys(o).some(k => f.sets[k])) o.d = S.id;
   const h = new URLSearchParams(o).toString();
   const url = h ? `#${h}` : location.pathname + location.search;
   if ((location.hash || '') === (h ? `#${h}` : '')) return;
@@ -151,11 +164,12 @@ function writeHash() {
 }
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1)); const f = emptyFilters();
+  const sameData = !p.has('d') || p.get('d') === S.id; // name filters from another export would point at the wrong names
   for (const [key, val] of p) {
     if (key === 'from') f.from = parseIso(val);
     else if (key === 'to') f.to = parseIso(val);
     else if (key === 'k') f.kinds = new Set([...val].map(Number).filter(x => x >= 0 && x < 3));
-    else if (S.v.dims[key] && key !== 'kind') f.sets[key] = new Set(val.split('.').filter(x => /^\d+$/.test(x)).map(Number).filter(x => x < S.v.dims[key].size));
+    else if (sameData && Object.hasOwn(S.v.dims, key) && key !== 'kind') f.sets[key] = new Set(val.split('.').filter(x => /^\d+$/.test(x)).map(Number).filter(x => x < S.v.dims[key].size));
   }
   if (!f.kinds.size) f.kinds.add(0);
   if (f.from != null && f.to != null && f.from > f.to) [f.from, f.to] = [f.to, f.from];
@@ -174,6 +188,8 @@ function toggle(dim, key, only = false) {
 }
 function setRange(a, b) {
   if (a != null && b != null && a > b) [a, b] = [b, a];
+  if (a != null && S.v && a > S.v.maxDay) a = S.v.maxDay;
+  if (b != null && S.v && b < S.v.minDay) b = S.v.minDay;
   if (a != null && S.v && a <= S.v.minDay) a = null;
   if (b != null && S.v && b >= S.v.maxDay) b = null;
   if ((a != null && a > S.v.maxDay) || (b != null && b < S.v.minDay)) return;
@@ -202,15 +218,20 @@ function span() {
 // ---------- render ----------
 // Every user action goes through render(): it shows the click registered at once (the page dims), records the
 // change in history so Back undoes it, keeps keyboard focus on the same item, and says what changed.
-let pending = 0, lastFilters = null;
+let gen = 0, frame = 0, timer = 0, lastFilters = null, waiters = [];
 function filterKey() { return JSON.stringify([S.f.from, S.f.to, [...S.f.kinds].sort(), Object.entries(S.f.sets).filter(([, x]) => x.size).map(([k, x]) => [k, [...x].sort()])]); }
+// Runs fn once the scheduled render (if any) has finished.
+function afterRender(fn) { if (S.pending) waiters.push(fn); else fn(); }
 function render(opts = {}) {
   if (!S.v) return;
   S.pending = true;
   $('dash').classList.add('dimmed');
-  const fk = document.activeElement?.dataset?.fk || (document.activeElement?.closest?.('#chips') ? 'chips' : null);
-  cancelAnimationFrame(pending);
-  pending = requestAnimationFrame(() => setTimeout(() => {
+  const ae = document.activeElement;
+  const fk = ae?.dataset?.fk || (ae?.closest?.('#chips') ? 'chips' : ae?.closest?.('.search') ? 'q' : null);
+  const my = ++gen;
+  cancelAnimationFrame(frame); clearTimeout(timer);
+  frame = requestAnimationFrame(() => { timer = setTimeout(() => {
+    if (my !== gen) return; // a newer render was asked for; it will do the work
     const before = lastFilters;
     S.push = !opts.quiet && before != null;
     renderNow();
@@ -222,16 +243,27 @@ function render(opts = {}) {
       const s = summary(S.v, S.idx, S.thr);
       say(S.idx.length ? `${$('headline').textContent} ${fmtInt(s.rows)} streams.` : 'Nothing matches these filters.');
     }
-    if (fk) {
-      const t = fk === 'chips' ? ($('chips').querySelector('button') || $('q')) : document.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
-      if (t) { t.tabIndex = 0; t.focus({ preventScroll: true }); }
+    if (fk && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) {
+      let t = fk === 'chips' ? ($('chips').querySelector('button') || $('q')) : fk === 'q' ? $('q') : document.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
+      if (!t) t = $('headline'); // the item is gone (for example a table row): land somewhere predictable
+      if (t.tabIndex < 0 && t.id !== 'headline') t.tabIndex = 0;
+      t.focus({ preventScroll: true });
     }
-  }, 0));
+    const w = waiters; waiters = []; for (const fn of w) fn();
+  }, 0); });
 }
 function say(msg) { $('announce').textContent = ''; setTimeout(() => { $('announce').textContent = msg; }, 30); }
+// Totals per dimension, computed once per render and shared by the lists, charts and pivot.
+const gcache = new Map();
+function totals(dk) {
+  const key = `${dk}|${S.thr}`;
+  let g = gcache.get(key);
+  if (!g) { const d = S.v.dims[dk]; g = groupBy(S.v, S.idx, d.col, d.size, S.thr); gcache.set(key, g); }
+  return g;
+}
 function renderNow() {
   const v = S.v; if (!v) return;
-  S.idx = mask(v, S.f);
+  S.idx = mask(v, S.f); gcache.clear();
   S.span = span();
   writeHash();
   lastFilters = filterKey();
@@ -261,7 +293,7 @@ function renderFilters() {
   $('from').onchange = () => setRange(parseIso($('from').value), f.to);
   $('to').onchange = () => setRange(f.from, parseIso($('to').value));
   $('kinds').replaceChildren(...KIND_NAMES.map((name, k) => {
-    const b = el('button', { type: 'button', 'aria-pressed': String(f.kinds.has(k)) }, name);
+    const b = el('button', { type: 'button', 'aria-pressed': String(f.kinds.has(k)), 'data-fk': `kinds:${k}` }, name);
     b.onclick = () => { if (f.kinds.has(k)) { if (f.kinds.size > 1) f.kinds.delete(k); } else f.kinds.add(k); render(); };
     return b;
   }));
@@ -288,21 +320,26 @@ function subject() {
   if (others === 1) {
     if (one('artist') != null) return v.dims.artist.name(one('artist'));
     if (one('album') != null) return v.dims.album.full(one('album'));
-    if (one('song') != null) return v.dims.song.full(one('song'));
+    if (one('song') != null) return v.dims.song.name(one('song'));
   }
   const kinds = [...f.kinds].sort().map(k => ['music', 'podcasts', 'audiobooks'][k]);
   const what = kinds.length === 1 ? kinds[0] : kinds.length === 2 ? `${kinds[0]} and ${kinds[1]}` : 'music, podcasts and audiobooks';
   return others ? `${what} matching your filters` : what;
 }
 const monthYear = (d) => { const c = civil(d); return `${MONTHS[c.m - 1]} ${c.y}`; };
+const longDay = (d) => new Date(Date.UTC(1970, 0, 1 + d)).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
 function renderHero() {
   const v = S.v, idx = S.idx, s = summary(v, idx, S.thr);
   const [a, b] = S.span;
   const hours = s.ms / 3.6e6;
   const amount = isPlays() ? `${fmtInt(s.plays)} ${s.plays === 1 ? 'play' : 'plays'}` : hours >= 10 ? `${fmtInt(hours)} hours` : hours >= 1 ? `${hours.toFixed(1)} hours` : `${fmtInt(s.ms / 60000)} minutes`;
-  const range = monthYear(a) === monthYear(b) ? monthYear(a) : `${monthYear(a)} to ${monthYear(b)}`;
-  $('headline').textContent = idx.length ? `${amount} of ${subject()}, ${range}.` : 'Nothing matches these filters.';
+  // Name the range as precisely as it was picked: a day, a run of days, or months.
+  const ca = civil(a), cb = civil(b), long = b - a > 62;
+  const range = a === b ? `on ${longDay(a)}` : !long ? (ca.y === cb.y ? `${MONTHS[ca.m - 1]} ${ca.d} to ${MONTHS[cb.m - 1]} ${cb.d}, ${cb.y}` : `${fmtDay(a)} to ${fmtDay(b)}`)
+    : monthYear(a) === monthYear(b) ? monthYear(a) : `${monthYear(a)} to ${monthYear(b)}`;
+  $('headline').textContent = idx.length ? `${amount} of ${subject()}${a === b ? ' ' : ', '}${range}.` : 'Nothing matches these filters.';
+  const song1 = S.f.sets.song?.size === 1 && Object.values(S.f.sets).filter(x => x.size).length === 1 ? [...S.f.sets.song][0] : null;
   // per-day totals for streak and busiest day
   const per = new Map(), perPl = new Map();
   for (let j = 0; j < idx.length; j++) { const i = idx[j]; per.set(v.day[i], (per.get(v.day[i]) || 0) + v.ms[i]); if (v.ms[i] >= S.thr) perPl.set(v.day[i], (perPl.get(v.day[i]) || 0) + 1); }
@@ -314,13 +351,13 @@ function renderHero() {
   }
   const days = b - a + 1;
   $('subline').textContent = idx.length
-    ? `${isPlays() ? fmtDuration(s.ms) + ' listened' : fmtInt(s.plays) + ' ' + playsLabel()} across ${fmtInt(s.days)} of ${fmtInt(days)} days. On a day you listened, it came to ${fmtDuration(s.days ? s.ms / s.days : 0)}.`
+    ? `${song1 != null ? `By ${v.dims.song.sub(song1)}. ` : ''}${isPlays() ? fmtDuration(s.ms) + ' listened' : fmtInt(s.plays) + ' ' + playsLabel()}${days > 1 ? ` across ${fmtInt(s.days)} of ${fmtInt(days)} days. On a day you listened, it came to ${fmtDuration(s.days ? s.ms / s.days : 0)}.` : '.'}`
     : 'Remove a filter or widen the dates.';
   const pod = S.f.kinds.size === 1 && S.f.kinds.has(1), book = S.f.kinds.size === 1 && S.f.kinds.has(2);
   const stats = [
-    [pod ? 'Shows' : book ? 'Books' : 'Artists', fmtInt(s.artists), pod || book ? '' : `${fmtInt(s.albums)} albums`],
-    [pod ? 'Episodes' : book ? 'Chapters' : 'Songs', fmtInt(s.songs), s.songs ? `${(s.plays / s.songs).toFixed(1)} plays each on average` : ''],
-    ['Skipped', s.rows ? `${Math.round((s.skips / s.rows) * 100)}%` : '–', 'of streams ended with Next'],
+    [pod ? 'Shows' : book ? 'Books' : 'Artists', fmtInt(s.artists), pod || book ? '' : `${fmtInt(s.albums)} ${s.albums === 1 ? 'album' : 'albums'}`],
+    s.songs === 1 ? ['Plays', fmtInt(s.plays), playsLabel()] : [pod ? 'Episodes' : book ? 'Chapters' : 'Songs', fmtInt(s.songs), s.songs ? `${(s.plays / s.songs).toFixed(1)} plays each on average` : ''],
+    ['Skipped', s.rows ? `${Math.round((s.skips / s.rows) * 100)}%` : '–', 'of streams skipped by you or Spotify'],
     ['Longest streak', streak ? `${fmtInt(streak)} ${streak === 1 ? 'day' : 'days'}` : '–', streak > 1 ? `ending ${fmtDay(sEnd)}` : ''],
     ['Biggest day', best != null ? (isPlays() ? `${fmtInt(bestVal)} plays` : fmtDuration(bestMs)) : '–', best != null ? fmtDay(best) : ''],
   ];
@@ -337,7 +374,8 @@ function renderSpectrogram() {
     onRange: (x, y) => setRange(Math.max(x, S.v.minDay), Math.min(y, S.v.maxDay)),
     onHour: (h) => toggle('hour', h), tip, tipLines: tipFor,
     announce: (msg) => { $('announce').textContent = msg; },
-    onLayout: ({ perCol, height }) => {
+    onLayout: ({ perCol, height, cap }) => {
+      $('speccap').textContent = `${shortVal(cap)} or more in an hour`;
       const n = Math.round(perCol);
       $('spechint').textContent = `Each column is ${n > 1 ? `${n} days` : 'a day'} and each row an hour, in ${S.tz.replace(/_/g, ' ')} time. Stronger color means more listening; the bars underneath are each column's total. Drag across to zoom in. Tap or hover to read a value.`;
       $('spectrogram').style.minHeight = `${height}px`;
@@ -349,7 +387,7 @@ function renderSpectrogram() {
 // ---- top lists with per-year sparklines ----
 function listItems(dimKey, limit) {
   const v = S.v, d = v.dims[dimKey];
-  const g = groupBy(v, S.idx, d.col, d.size, S.thr);
+  const g = totals(dimKey);
   const keys = ranked(g, S.metric, d.ordered ? d.from : 0).slice(0, limit);
   const set = S.f.sets[dimKey];
   return { g, keys, items: keys.map(k => ({
@@ -373,11 +411,11 @@ const peakYear = (sp) => { let m = 0; sp.forEach((x, i) => { if (x > sp[m]) m = 
 function renderTop(dimKey) {
   const d = S.v.dims[dimKey];
   const { items, keys } = listItems(dimKey, S.listN[dimKey]);
-  const sp = sparks(dimKey, keys);
-  items.forEach((it, i) => { it.spark = sp[i]; });
+  const [a, b] = S.span, sp = b - a > 366 ? sparks(dimKey, keys) : null;
+  items.forEach((it, i) => { it.spark = sp ? sp[i] : null; if (it.spark) it.note = `peak year ${peakYear(it.spark)}`; });
   barList($(`l-${dimKey}`), {
     items, onPick: (k) => toggle(dimKey, k),
-    tipLines: (it) => tipFor(d.full ? d.full(it.key) : it.name, it.ms, it.plays, [[peakYear(it.spark), 'was the peak year'], [it.active ? 'Click to remove the filter' : 'Click to filter by this']]),
+    tipLines: (it) => tipFor(d.full ? d.full(it.key) : it.name, it.ms, it.plays, [...(it.spark ? [[peakYear(it.spark), 'was the peak year']] : []), [it.active ? 'Click to remove the filter' : 'Click to filter by this']]),
   });
 }
 function renderHabits() {
@@ -437,7 +475,7 @@ function renderTaste() {
   const v = S.v, idx = S.idx, [a, b] = S.span;
   const { g, list, keyOf } = buckets(a, b);
   const ad = v.dims.artist;
-  const top = ranked(groupBy(v, idx, ad.col, ad.size, S.thr), S.metric).slice(0, 8);
+  const top = ranked(totals('artist'), S.metric).slice(0, 8);
   const pos = new Map(top.map((k, i) => [k, i]));
   const n = list.length, series = top.map(() => new Float64Array(n)), total = new Float64Array(n);
   const plays = isPlays();
@@ -448,41 +486,47 @@ function renderTaste() {
     total[k] += x;
   }
   const share = S.tasteMode === 'share';
-  let maxStack = 0; for (let k = 0; k < n; k++) { let t = 0; for (const s of series) t += s[k]; if (t > maxStack) maxStack = t; }
+  // Share mode is a full 100% stack: everyone outside the top eight is its own grey band.
+  const rest = new Float64Array(n); for (let k = 0; k < n; k++) { let t = 0; for (const s of series) t += s[k]; rest[k] = total[k] - t; }
+  let maxStack = 0; for (let k = 0; k < n; k++) { const t = total[k] - rest[k]; if (t > maxStack) maxStack = t; }
   const u = unitFor(maxStack);
+  const few = n < 3; // one or two periods: stacked bars read better than an area
   const norm = (arr) => [...arr].map((x, k) => (share ? (total[k] ? (x / total[k]) * 100 : 0) : x / u.div));
   const slots = slotsFor(top), pal = palette();
   const ss = top.map((k, i) => ({ name: ad.name(k), key: k, slot: slots.get(k), data: norm(series[i]) }));
   const fmtY = share ? (x) => (x > 0 && x < 1 ? '<1%' : `${Math.round(x)}%`) : u.fmt;
+  const fmtTip = share ? fmtY : (x) => valText(x * u.div, x); // tooltips are exact: minutes under an hour
   const host = $('taste');
   host.setAttribute('role', 'img');
-  host.setAttribute('aria-label', top.length ? `Stacked area chart of your top artists over time: ${ss.map(x => x.name).join(', ')}. The table below has the numbers.` : 'No listening in this selection.');
+  host.setAttribute('aria-label', top.length ? `Stacked chart of your top ${ss.length} artists over time, led by ${ss.slice(0, 3).map(x => (x.name.length > 30 ? `${x.name.slice(0, 29)}…` : x.name)).join(', ')}. The table below has the numbers.` : 'No listening in this selection.');
   chart(host, {
     aria: { enabled: false },
-    legend: { type: 'scroll', top: 0, left: 0, right: 0, data: ss.map(s => s.name), pageIconSize: 14 },
+    legend: { type: 'scroll', top: 0, left: 0, right: 0, data: [...ss.map(s => s.name), ...(share ? ['Everyone else'] : [])], pageIconSize: 14, selectedMode: false, textStyle: { width: 150, overflow: 'truncate' }, tooltip: { show: true } },
     grid: { top: 40, left: 8, right: 16, bottom: 8, containLabel: true },
     tooltip: {
       trigger: 'axis', axisPointer: { type: 'line', lineStyle: { color: cssVar('--ink-2'), type: 'solid', width: 1 } },
       formatter: (ps) => {
-        const k = ps[0].dataIndex, rows = [...ps].sort((x, y) => y.value - x.value).filter(p => p.value > 0);
-        let inTop = 0; for (const s of series) inTop += s[k];
-        const rest = total[k] - inTop;
-        return tipHtml([[list[k].label]]) + rows.map(p => `<div class="tt-r"><span class="tt-k c${ss[p.seriesIndex].slot}"></span><b>${esc(fmtY(p.value))}</b> <span>${esc(p.seriesName)}</span></div>`).join('')
-          + `<div class="tt-r"><span class="tt-k c9"></span><b>${esc(share ? fmtY(total[k] ? (rest / total[k]) * 100 : 0) : fmtY(rest / u.div))}</b> <span>everyone else</span></div>`;
+        const k = ps[0].dataIndex, rows = ps.filter(p => p.seriesIndex < ss.length && p.value > 0).sort((x, y) => y.value - x.value);
+        const nm = (t) => (t.length > 40 ? `${t.slice(0, 39)}…` : t);
+        return tipHtml([[list[k].label]]) + rows.map(p => `<div class="tt-r"><span class="tt-k c${ss[p.seriesIndex].slot}"></span><b>${esc(fmtTip(p.value))}</b> <span>${esc(nm(p.seriesName))}</span></div>`).join('')
+          + `<div class="tt-r"><span class="tt-k c9"></span><b>${esc(share ? fmtY(total[k] ? (rest[k] / total[k]) * 100 : 0) : fmtTip(rest[k] / u.div))}</b> <span>everyone else</span></div>`;
       },
     },
-    xAxis: { type: 'category', data: list.map(x => x.label), boundaryGap: false, axisLabel: timeLabels(list, g), axisTick: { show: false } },
-    yAxis: { type: 'value', axisLabel: { formatter: fmtY } },
-    series: ss.map(s => ({
-      name: s.name, type: 'line', stack: 'all', symbol: 'none', data: s.data,
-      lineStyle: { width: 1, color: cssVar('--page') },
-      areaStyle: { color: pal[s.slot - 1], opacity: 0.88 }, itemStyle: { color: pal[s.slot - 1] },
-      emphasis: { focus: 'series' }, triggerLineEvent: true,
-    })),
+    xAxis: { type: 'category', data: list.map(x => x.label), boundaryGap: few, axisLabel: few ? { interval: 0 } : timeLabels(list, g), axisTick: { show: false } },
+    yAxis: { type: 'value', max: share ? 100 : null, axisLabel: { formatter: fmtY } },
+    series: [...ss.map(s => few
+      ? { name: s.name, type: 'bar', stack: 'all', data: s.data, barMaxWidth: 64, itemStyle: { color: pal[s.slot - 1], borderColor: cssVar('--page'), borderWidth: 1 } }
+      : { name: s.name, type: 'line', stack: 'all', symbol: 'none', data: s.data,
+        lineStyle: { width: 1, color: cssVar('--page') },
+        areaStyle: { color: pal[s.slot - 1], opacity: 0.88 }, itemStyle: { color: pal[s.slot - 1] }, triggerLineEvent: true }),
+    ...(share ? [few
+      ? { name: 'Everyone else', type: 'bar', stack: 'all', data: norm(rest), barMaxWidth: 64, itemStyle: { color: cssVar('--other') }, silent: true }
+      : { name: 'Everyone else', type: 'line', stack: 'all', symbol: 'none', data: norm(rest), lineStyle: { width: 1, color: cssVar('--page') }, areaStyle: { color: cssVar('--other'), opacity: 0.9 }, itemStyle: { color: cssVar('--other') }, silent: true }] : [])],
   }, { click: (p) => { const s = ss[p.seriesIndex]; if (s) toggle('artist', s.key); } });
   setTable('taste', () => ({
     columns: [g === 'day' ? 'Day' : g === 'week' ? 'Week' : 'Month', ...ss.map(s => s.name), 'Everyone else'],
-    rows: list.map((x, k) => { let t = 0; for (const s of series) t += s[k]; return [{ text: x.label, onClick: () => setRange(Math.max(x.a, v.minDay), Math.min(x.b, v.maxDay)), title: 'Zoom to this period' }, ...ss.map(s => fmtY(s.data[k])), share ? fmtY(total[k] ? ((total[k] - t) / total[k]) * 100 : 0) : fmtY((total[k] - t) / u.div)]; }),
+    rows: list.map((x, k) => [{ text: x.label, onClick: () => setRange(Math.max(x.a, v.minDay), Math.min(x.b, v.maxDay)), title: 'Zoom to this period' },
+      ...ss.map(s => ({ text: fmtTip(s.data[k]), onClick: () => toggle('artist', s.key), title: `Filter by ${s.name}` })), share ? fmtY(total[k] ? (rest[k] / total[k]) * 100 : 0) : fmtTip(rest[k] / u.div)]),
   }));
 }
 
@@ -491,7 +535,8 @@ function renderWeek() {
   const ms = new Float64Array(168), pl = new Uint32Array(168);
   for (let j = 0; j < idx.length; j++) { const i = idx[j], k = v.dow[i] * 24 + v.hour[i]; ms[k] += v.ms[i]; if (v.ms[i] >= S.thr) pl[k]++; }
   const data = []; let max = 0;
-  for (let d = 0; d < 7; d++) for (let h = 0; h < 24; h++) { const x = valOf(ms[d * 24 + h], pl[d * 24 + h]); data.push([h, d, x > 0 ? x : -1]); if (x > max) max = x; }
+  const blank = [];
+  for (let d = 0; d < 7; d++) for (let h = 0; h < 24; h++) { const x = valOf(ms[d * 24 + h], pl[d * 24 + h]); if (x > 0) data.push([h, d, x]); else blank.push([h, d, 0]); if (x > max) max = x; }
   const host = $('week');
   host.setAttribute('role', 'img'); host.setAttribute('aria-label', 'Heatmap of listening by day of week and hour. The table below has the numbers.');
   chart(host, {
@@ -500,10 +545,15 @@ function renderWeek() {
     tooltip: { formatter: (p) => tipHtml(tipFor(`${DOW[p.value[1]]}, ${hourName(p.value[0])}`, ms[p.value[1] * 24 + p.value[0]], pl[p.value[1] * 24 + p.value[0]], [['Click to filter by this hour and day']])) },
     xAxis: { type: 'category', data: Array.from({ length: 24 }, (_, h) => hourName(h).replace(' ', '').toLowerCase()), axisLabel: { interval: 2, fontSize: 12 }, axisTick: { show: false }, axisLine: { show: false } },
     yAxis: { type: 'category', data: DOW, inverse: true, axisLabel: { fontSize: 12 } },
-    visualMap: heatScale(max, (x) => valText(isPlays() ? 0 : x, isPlays() ? x : 0), { left: 'center', bottom: 0, min: 1e-9 }),
-    series: [{ type: 'heatmap', data, itemStyle: { borderColor: cssVar('--page'), borderWidth: 2, borderRadius: 3 }, emphasis: { itemStyle: { borderColor: cssVar('--ink') } } }],
-  }, { click: (p) => { if (p.value[2] <= 0) return; (S.f.sets.dow ||= new Set()).add(p.value[1]); (S.f.sets.hour ||= new Set()).add(p.value[0]); render(); } });
-  setTable('week', () => ({ columns: ['Day', ...Array.from({ length: 24 }, (_, h) => hourName(h))], rows: DOW.map((d, i) => [{ text: d, onClick: () => toggle('dow', i), title: `Filter by ${d}` }, ...Array.from({ length: 24 }, (_, h) => shortVal(valOf(ms[i * 24 + h], pl[i * 24 + h])))]) }));
+    visualMap: heatScale(max, (x) => valText(isPlays() ? 0 : x, isPlays() ? x : 0), { left: 'center', bottom: 0, min: 1e-9, seriesIndex: 0 }),
+    series: [
+      { type: 'heatmap', data, itemStyle: { borderColor: cssVar('--page'), borderWidth: 2, borderRadius: 3 }, emphasis: { itemStyle: { borderColor: cssVar('--ink') } } },
+      { type: 'heatmap', data: blank, itemStyle: { color: cssVar('--cell-empty'), borderColor: cssVar('--page'), borderWidth: 2, borderRadius: 3 }, silent: true, tooltip: { show: false } },
+    ],
+  }, { click: (p) => { if (p.seriesIndex !== 0 || p.value[2] <= 0) return; (S.f.sets.dow ||= new Set()).add(p.value[1]); (S.f.sets.hour ||= new Set()).add(p.value[0]); render(); } });
+  const both = (d, h) => { (S.f.sets.dow ||= new Set()).add(d); (S.f.sets.hour ||= new Set()).add(h); render(); };
+  setTable('week', () => ({ columns: ['Day', ...Array.from({ length: 24 }, (_, h) => hourName(h))], rows: DOW.map((d, i) => [{ text: d, onClick: () => toggle('dow', i), title: `Filter by ${d}` },
+    ...Array.from({ length: 24 }, (_, h) => { const x = valOf(ms[i * 24 + h], pl[i * 24 + h]); return x > 0 ? { text: shortVal(x), onClick: () => both(i, h), title: `Filter by ${d}, ${hourName(h)}` } : '0'; })]) }));
 }
 
 function renderCalendar() {
@@ -520,20 +570,21 @@ function renderCalendar() {
   for (let d = d0; d <= d1; d++) { const x = valOf(ms[d - d0], pl[d - d0]); if (x > max) max = x; if (x > 0) data.push([isoDay(d), x]); }
   const host = $('calendar');
   const w = host.clientWidth || 600;
-  const cell = Math.max(10, Math.min(24, Math.floor((w - 50) / 54)));
-  host.style.height = `${cell * 7 + 84}px`;
+  // Wide: weeks run left to right. Narrow: weeks run down the page, so cells stay square and labels readable.
+  const vertical = w < 700;
+  const cell = vertical ? Math.max(14, Math.min(18, Math.floor((w - 60) / 7))) : Math.max(10, Math.min(24, Math.floor((w - 50) / 54)));
+  host.style.height = vertical ? `${cell * 54 + 90}px` : `${cell * 7 + 84}px`;
   host.setAttribute('role', 'img'); host.setAttribute('aria-label', `Calendar of ${y}, one square per day. The table below lists each day.`);
-  const longDay = (d) => new Date(Date.UTC(1970, 0, 1 + d)).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
   chart(host, {
     aria: { enabled: false },
     tooltip: { formatter: (p) => { const d = parseIso(p.value[0]); return tipHtml(tipFor(longDay(d), ms[d - d0], pl[d - d0], [['Click to zoom to this day']])); } },
-    visualMap: heatScale(max, (x) => valText(isPlays() ? 0 : x, isPlays() ? x : 0), { left: 34, bottom: 0, min: 1e-9 }),
+    visualMap: heatScale(max, (x) => valText(isPlays() ? 0 : x, isPlays() ? x : 0), { left: vertical ? 'center' : 34, bottom: 0, min: 1e-9 }),
     calendar: {
-      range: String(y), left: 34, right: 8, top: 24, cellSize: [cell, cell], orient: 'horizontal',
+      range: String(y), left: vertical ? 40 : 34, right: vertical ? null : 8, top: vertical ? 30 : 24, cellSize: [cell, cell], orient: vertical ? 'vertical' : 'horizontal',
       itemStyle: { color: cssVar('--cell-empty'), borderColor: cssVar('--page'), borderWidth: 2 },
       splitLine: { show: false }, yearLabel: { show: false },
       dayLabel: { firstDay: 1, nameMap: ['S', 'M', 'T', 'W', 'T', 'F', 'S'], color: cssVar('--ink-2'), fontSize: 12 },
-      monthLabel: { color: cssVar('--ink-2'), fontSize: 12 },
+      monthLabel: { color: cssVar('--ink-2'), fontSize: 12, ...(vertical ? { position: 'start', margin: 8 } : {}) },
     },
     series: [{ type: 'heatmap', coordinateSystem: 'calendar', data }],
   }, { click: (p) => { const d = parseIso(p.value[0]); setRange(d, d); } });
@@ -547,7 +598,7 @@ function renderYearMonth() {
   const yrs = Array.from({ length: ny }, (_, i) => String(v.y0 + i));
   heatmap($('yearmonth'), {
     rows: yrs, cols: MONTHS, values: (isPlays() ? pl : ms).map(r => [...r]), showValues: true, label: 'Listening by year and month', cornerLabel: 'Year',
-    fmt: isPlays() ? compact : (x) => (x < 3.6e6 ? '<1h' : `${compact(x / 3.6e6)}h`),
+    fmt: isPlays() ? fmtInt : (x) => (x < 3.6e6 ? '<1h' : `${compact(x / 3.6e6)}h`),
     tipLines: (r, c) => tipFor(`${MONTHS[c]} ${yrs[r]}`, ms[r][c], pl[r][c]),
     onCell: (r, c) => { const y = v.y0 + r; setRange(daysFrom(y, c + 1, 1), daysFrom(c === 11 ? y + 1 : y, c === 11 ? 1 : c + 2, 1) - 1); },
     onRow: (r) => { const y = v.y0 + r; setRange(daysFrom(y, 1, 1), daysFrom(y, 12, 31)); },
@@ -559,17 +610,19 @@ function renderDiscover() {
   const v = S.v, idx = S.idx, [a, b] = S.span, ad = v.dims.artist;
   const seen = new Uint8Array(ad.size), msBy = new Float64Array(ad.size), plBy = new Uint32Array(ad.size);
   for (let j = 0; j < idx.length; j++) { const i = idx[j], k = ad.col[i]; seen[k] = 1; msBy[k] += v.ms[i]; if (v.ms[i] >= S.thr) plBy[k]++; }
-  // The export's first month is left out: every artist is "new" then.
-  const c0 = civil(v.minDay), firstMonth = c0.y * 12 + c0.m - 1;
-  const ca = civil(a), cb = civil(b), m0 = Math.max(firstMonth + 1, ca.y * 12 + ca.m - 1), m1 = cb.y * 12 + cb.m - 1;
+  // The export's first 30 days are left out everywhere here: at the start, every artist looks new.
+  const warm = v.minDay + 30;
+  const c0 = civil(warm), firstMonth = c0.y * 12 + c0.m - 1;
+  const ca = civil(a), cb = civil(b), m0 = Math.max(firstMonth, ca.y * 12 + ca.m - 1), m1 = cb.y * 12 + cb.m - 1;
   const count = new Uint32Array(Math.max(0, m1 - m0 + 1)), finds = [];
   for (let k = 0; k < ad.size; k++) {
     if (!seen[k]) continue;
-    const f = v.artistFirst[k]; if (f < a || f > b) continue;
+    const f = v.artistFirst[k]; if (f < a || f > b || f < warm) continue;
     const c = civil(f), m = c.y * 12 + c.m - 1;
     if (m >= m0 && m <= m1) count[m - m0]++;
     finds.push(k);
   }
+  const none = !finds.length;
   const months = Array.from({ length: count.length }, (_, i) => { const m = m0 + i, y = Math.floor(m / 12), mo = (m % 12) + 1; return { a: daysFrom(y, mo, 1), b: daysFrom(mo === 12 ? y + 1 : y, mo === 12 ? 1 : mo + 1, 1) - 1, label: `${MONTHS[mo - 1]} ${y}` }; });
   const host = $('discover');
   host.setAttribute('role', 'img'); host.setAttribute('aria-label', 'Bar chart of new artists per month. The table below has the numbers.');
@@ -577,9 +630,10 @@ function renderDiscover() {
     aria: { enabled: false },
     grid: { top: 16, left: 8, right: 12, bottom: 8, containLabel: true },
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: (ps) => tipHtml([[months[ps[0].dataIndex].label], [fmtInt(ps[0].value), ps[0].value === 1 ? 'new artist' : 'new artists'], ['Click to zoom to this month']]) },
-    xAxis: { type: 'category', data: months.map(m => m.label), axisLabel: timeLabels(months, 'month'), axisTick: { show: false } },
-    yAxis: { type: 'value', minInterval: 1 },
-    series: [{ type: 'bar', data: [...count], barMaxWidth: 24, itemStyle: { color: cssVar('--series'), borderRadius: [4, 4, 0, 0] } }],
+    xAxis: { type: 'category', show: !none, data: months.map(m => m.label), axisLabel: timeLabels(months, 'month'), axisTick: { show: false } },
+    yAxis: { type: 'value', minInterval: 1, show: !none },
+    graphic: none ? [{ type: 'text', left: 'center', top: 'middle', style: { text: 'No new artists in this selection.', fill: cssVar('--ink-2'), fontSize: 14, fontFamily: cssVar('--font-ui') } }] : [],
+    series: [{ type: 'bar', data: none ? [] : [...count], barMaxWidth: 24, itemStyle: { color: cssVar('--series'), borderRadius: [4, 4, 0, 0] } }],
   }, { click: (p) => { const m = months[p.dataIndex]; setRange(Math.max(m.a, v.minDay), Math.min(m.b, v.maxDay)); } });
   setTable('discover', () => ({ columns: ['Month', 'New artists'], rows: months.map((m, i) => [{ text: m.label, onClick: () => setRange(Math.max(m.a, v.minDay), Math.min(m.b, v.maxDay)), title: 'Zoom to this month' }, fmtInt(count[i])]) }));
   finds.sort((x, y) => valOf(msBy[y], plBy[y]) - valOf(msBy[x], plBy[x]));
@@ -613,7 +667,7 @@ function renderTreemap() {
     const albums = [...A.albums.entries()].sort((x, y) => val(y[1]) - val(x[1]));
     return {
       name: ad.name(ar), value: val(A), ms: A.ms, pl: A.pl, dim: 'artist', key: ar,
-      itemStyle: { color: S.colorOf.has(ar) ? pal[S.colorOf.get(ar) - 1] : other },
+      itemStyle: { color: S.colorOf.has(ar) ? pal[S.colorOf.get(ar) - 1] : other }, ...(S.colorOf.has(ar) ? {} : { label: { color: cssVar('--ink'), textShadowBlur: 0 }, upperLabel: { color: cssVar('--ink'), textShadowBlur: 0 } }),
       children: [...albums.slice(0, 12).map(([al, B]) => {
         const songs = [...B.songs.entries()].sort((x, y) => val(y[1]) - val(x[1]));
         return { name: D.albums[al], value: val(B), ms: B.ms, pl: B.pl, dim: 'album', key: al,
@@ -633,9 +687,9 @@ function renderTreemap() {
       upperLabel: { show: true, height: 24, color: '#ffffff', textShadowColor: 'rgba(0,0,0,0.6)', textShadowBlur: 4 },
       itemStyle: { borderColor: cssVar('--page'), borderWidth: 2, gapWidth: 2 },
       levels: [
-        { itemStyle: { borderWidth: 0, gapWidth: 3 } },
-        { itemStyle: { gapWidth: 2 }, colorSaturation: [0.35, 0.55] },
-        { itemStyle: { gapWidth: 1 }, colorSaturation: [0.3, 0.5] },
+        { itemStyle: { borderWidth: 0, gapWidth: 3 }, upperLabel: { show: false } },
+        { itemStyle: { gapWidth: 2 } },
+        { itemStyle: { gapWidth: 1 } },
       ],
     }],
   }, { click: (p) => { if (p.data?.dim === 'song') toggle('song', p.data.key); } });
@@ -651,10 +705,10 @@ function renderTreemap() {
 function renderPivot() {
   const v = S.v, rk = $('prow').value, ck = $('pcol').value, N = +$('pn').value, share = $('pshare').checked;
   const rd = v.dims[rk], cd = v.dims[ck];
-  const g = groupBy(v, S.idx, rd.col, rd.size, S.thr);
+  const g = totals(rk);
   let rows = ranked(g, S.metric, rd.ordered ? rd.from : 0).slice(0, N);
   if (rd.ordered) rows.sort((a, b) => a - b);
-  const cg = groupBy(v, S.idx, cd.col, cd.size, S.thr);
+  const cg = totals(ck);
   const cols = []; for (let k = cd.ordered ? cd.from : 0; k < cd.size; k++) if (cg.any[k]) cols.push(k);
   if (!cd.ordered) cols.sort((a, b) => cg.ms[b] - cg.ms[a]);
   const rpos = new Int32Array(rd.size).fill(-1); rows.forEach((k, i) => { rpos[k] = i; });
@@ -695,7 +749,7 @@ function renderLog() {
   for (let j = 0; j < n; j++) {
     const i = order(j), t = S.ds.cols.track[i];
     const tr = el('tr');
-    const startMs = (v.end[i] - Math.round(v.ms[i] / 1000)) * 1000;
+    const startMs = (v.end[i] - Math.ceil(v.ms[i] / 1000)) * 1000;
     tr.append(el('td', {}, fmt.format(startMs)), el('td', {}, D.songs[tc.song[t]]), el('td', {}, D.artists[tc.artist[t]]), el('td', {}, D.albums[tc.album[t]]),
       el('td', { class: 'num' }, fmtClock(v.ms[i])), el('td', {}, D.devices[S.ds.cols.device[i]]), el('td', {}, v.dims.rend.name(S.ds.cols.rend[i])));
     body.append(tr);
@@ -722,38 +776,59 @@ function buildSearch() {
   out.sort((a, b) => b.ms - a.ms);
   return out;
 }
+// Search is an ARIA 1.2 combobox: focus stays in the box, arrows move the highlighted option, Enter picks it,
+// Escape closes the list (a second Escape clears the text).
+let qHits = [], qActive = -1;
+function qOpen(open) {
+  $('qres').classList.toggle('hide', !open); $('q').setAttribute('aria-expanded', String(open));
+  if (!open) { qActive = -1; $('q').removeAttribute('aria-activedescendant'); }
+}
+function qHighlight(i) {
+  const opts = $('qres').querySelectorAll('[role=option]'); if (!opts.length) return;
+  qActive = (i + opts.length) % opts.length;
+  opts.forEach((o, k) => o.setAttribute('aria-selected', String(k === qActive)));
+  $('q').setAttribute('aria-activedescendant', opts[qActive].id); opts[qActive].scrollIntoView({ block: 'nearest' });
+}
+function qPick(h) { $('q').value = ''; qOpen(false); S.f.kinds.add(h.kind); toggle(h.dk, h.k); $('q').focus(); }
 $('q').addEventListener('input', () => {
   const q = $('q').value.trim().toLowerCase(), box = $('qres');
-  if (q.length < 2 || !S.v) { box.classList.add('hide'); return; }
+  if (q.length < 2 || !S.v) { qOpen(false); $('qcount').textContent = ''; return; }
   searchIndex ||= buildSearch();
-  const hits = []; for (const it of searchIndex) { if (it.text.includes(q)) { hits.push(it); if (hits.length >= 12) break; } }
-  box.replaceChildren(...(hits.length ? hits.map(h => {
+  qHits = []; for (const it of searchIndex) { if (it.text.includes(q)) { qHits.push(it); if (qHits.length >= 12) break; } }
+  box.replaceChildren(...(qHits.length ? qHits.map((h, i) => {
     const d = S.v.dims[h.dk];
     const label = h.kind === 0 ? d.label : h.dk === 'song' ? (h.kind === 1 ? 'Episode' : 'Chapter') : (h.kind === 1 ? 'Podcast' : 'Audiobook');
-    const b = el('button', { type: 'button' });
-    b.append(el('span', { class: 'qk' }, label), el('span', {}, d.full ? d.full(h.k) : d.name(h.k)), el('span', { class: 'qv' }, fmtDuration(h.ms)));
-    b.onclick = () => { $('q').value = ''; box.classList.add('hide'); S.f.kinds.add(h.kind); toggle(h.dk, h.k); };
-    return b;
+    const o = el('div', { role: 'option', id: `qo-${i}`, class: 'qopt', 'aria-selected': 'false' });
+    o.append(el('span', { class: 'qk' }, label), el('span', {}, d.full ? d.full(h.k) : d.name(h.k)), el('span', { class: 'qv' }, fmtDuration(h.ms)));
+    o.addEventListener('pointerdown', (e) => e.preventDefault()); // keep focus in the box
+    o.onclick = () => qPick(h);
+    return o;
   }) : [el('p', { class: 'empty' }, 'No artist, album or song matches.')]));
-  box.classList.remove('hide');
-  $('qcount').textContent = hits.length ? `${hits.length} matches. Press the down arrow to choose one.` : 'No matches.';
+  qActive = -1; $('q').removeAttribute('aria-activedescendant');
+  qOpen(true);
+  $('qcount').textContent = qHits.length ? `${qHits.length} matches. Use the arrow keys to choose one.` : 'No matches.';
 });
 $('q').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') $('qres').querySelector('button')?.click();
-  if (e.key === 'Escape') $('qres').classList.add('hide');
-  if (e.key === 'ArrowDown') { e.preventDefault(); $('qres').querySelector('button')?.focus(); }
+  const open = !$('qres').classList.contains('hide');
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!open && $('q').value.trim().length >= 2) $('q').dispatchEvent(new Event('input'));
+    e.preventDefault(); qHighlight(qActive < 0 && e.key === 'ArrowUp' ? -1 : qActive + (e.key === 'ArrowDown' ? 1 : -1));
+  } else if (e.key === 'Enter') {
+    if (open && qHits.length) { e.preventDefault(); qPick(qHits[Math.max(0, qActive)]); }
+  } else if (e.key === 'Escape') {
+    if (open) qOpen(false); else $('q').value = '';
+  }
 });
-$('qres').addEventListener('keydown', (e) => {
-  const bs = [...$('qres').querySelectorAll('button')], i = bs.indexOf(document.activeElement);
-  if (e.key === 'ArrowDown') { e.preventDefault(); bs[Math.min(bs.length - 1, i + 1)]?.focus(); }
-  if (e.key === 'ArrowUp') { e.preventDefault(); if (i <= 0) $('q').focus(); else bs[i - 1].focus(); }
-  if (e.key === 'Escape') { $('qres').classList.add('hide'); $('q').focus(); }
-});
-document.addEventListener('click', (e) => { if (!e.target.closest('.search')) $('qres').classList.add('hide'); });
+$('q').closest('.search').addEventListener('focusout', (e) => { if (!e.currentTarget.contains(e.relatedTarget)) qOpen(false); });
+document.addEventListener('click', (e) => { if (!e.target.closest('.search')) qOpen(false); });
 
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.v) { renderSpectrogram(); renderCalendar(); resizeAll(); } }, 150); });
 addEventListener('scroll', () => tip(null, null), { passive: true });
+addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse' && !e.target.closest?.('#spectrogram')) tip(null, null); }, { passive: true });
 new ResizeObserver(([e]) => document.documentElement.style.setProperty('--toph', `${Math.ceil(e.target.getBoundingClientRect().height)}px`)).observe($('top'));
+// Focused items scroll clear of the sticky header and filter bar (when they are sticky).
+const filtersEl = document.querySelector('.filters');
+new ResizeObserver(() => document.documentElement.style.setProperty('--filth', getComputedStyle(filtersEl).position === 'sticky' ? `${Math.ceil(filtersEl.getBoundingClientRect().height)}px` : '0px')).observe(filtersEl);
 
 // ---------- boot ----------
 (async () => {

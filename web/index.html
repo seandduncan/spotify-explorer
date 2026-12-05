@@ -50,19 +50,20 @@
       <div class="frow">
         <div class="seg" id="kinds" role="group" aria-label="What to include"></div>
         <div class="search" role="search">
-          <input type="search" id="q" placeholder="Find an artist, album or song" autocomplete="off" aria-label="Find an artist, album or song" aria-controls="qres">
-          <div id="qres" class="qres hide"></div><span id="qcount" class="sr" aria-live="polite"></span>
+          <input type="text" id="q" role="combobox" aria-expanded="false" aria-autocomplete="list" placeholder="Find an artist, album or song" autocomplete="off" spellcheck="false" aria-label="Find an artist, album or song" aria-controls="qres">
+          <div id="qres" class="qres hide" role="listbox" aria-label="Matches"></div><span id="qcount" class="sr" aria-live="polite"></span>
         </div>
       </div>
       <div class="frow chips" id="chips" aria-label="Active filters"></div>
     </div>
 
     <section class="hero" aria-labelledby="headline">
-      <h1 id="headline" class="headline"></h1>
+      <h1 id="headline" class="headline" tabindex="-1"></h1>
       <p id="subline" class="subline"></p>
       <dl class="stats" id="stats"></dl>
       <div class="spec-head">
         <p class="hint" id="spechint">Each column is a day (or a few days when the range is long), each row an hour. Brighter means more listening. The bars underneath are each day's total. Drag across to zoom in. Click an hour on the left to filter by it.</p>
+        <p class="ramp-key" aria-hidden="true"><span>Less</span><span class="ramp-bar"></span><span id="speccap">More</span></p>
       </div>
       <div id="spectrogram" class="spec-host"></div>
       <details class="tbl" data-for="spectrogram"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Day and hour table"></div></details>
@@ -97,7 +98,7 @@
     </section>
 
     <section class="block" aria-labelledby="h-new">
-      <header class="bhead"><h2 id="h-new">Discoveries</h2><p class="hint">Artists you played for the first time ever, by month, counting only those in this selection. The list shows the ones you went on to play most. The first month of your export is left out, because everything in it counts as new.</p></header>
+      <header class="bhead"><h2 id="h-new">Discoveries</h2><p class="hint">Artists you played for the first time ever, by month, counting only those in this selection. The list shows the ones you went on to play most. The first 30 days of your export are left out, because everything in them looks new.</p></header>
       <div class="cols2 wide-left">
         <div><div id="discover" class="chart-host"></div><details class="tbl" data-for="discover"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Discoveries table"></div></details></div>
         <div><h3>Biggest finds</h3><div id="l-finds" class="list" tabindex="-1"></div></div>

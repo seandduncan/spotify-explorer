@@ -28,7 +28,7 @@ const catalog = artists.map((a, ai) => {
 });
 // Order artists so that some special names are popular.
 const pop = [5, 0, 2, 1, 3, 4, 6, 7, ...Array.from({ length: 392 }, (_, i) => i + 8)];
-const PLATFORMS = ['ios', 'iOS 15.1.1 (iPhone14,2)', 'Android OS 10 API 29 (samsung, SM-G965U)', 'osx', 'web_player linux undefined;chrome 87.0.4280.88;desktop', 'Partner yamaha_nw02 Yamaha;RX-V6A;abc;;tpapi', 'not_applicable'];
+const PLATFORMS = ['ios', 'iOS 17.0 (iPhone99,9)', 'Android OS 12 API 31 (acme, AC-1000X)', 'osx', 'web_player linux undefined;chrome 87.0.4280.88;desktop', 'Partner acme_hifi Acme;HiFi-One;abc;;tpapi', 'not_applicable'];
 const RS = ['trackdone', 'clickrow', 'fwdbtn', 'backbtn', 'playbtn', 'appload'];
 const RE = ['trackdone', 'trackdone', 'trackdone', 'endplay', 'fwdbtn', 'backbtn', 'logout', 'unexpected-exit-while-paused'];
 

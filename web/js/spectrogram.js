@@ -20,8 +20,9 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
   const narrow = W < 640;
   const L = narrow ? 34 : 46, R = 6, rowH = narrow ? 6 : 8, H1 = rowH * 24, GAP = 8, H2 = narrow ? 40 : 56, AX = 22;
   const H = H1 + GAP + H2 + AX;
-  const pw = W - L - R;
   const days = b - a + 1;
+  // Short ranges get columns at most 40px wide, so one day reads as a day rather than a wall of stripes.
+  const pw = Math.min(W - L - R, days * 40);
   const ncol = Math.max(1, Math.min(days, Math.floor(pw)));
   const colOf = (d) => Math.floor(((d - a) * ncol) / days);
   const colDays = (c) => [a + Math.ceil((c * days) / ncol), a + Math.ceil(((c + 1) * days) / ncol) - 1];
@@ -46,11 +47,11 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
   const cv = document.createElement('canvas');
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
   cv.style.width = `${W}px`; cv.style.height = `${H}px`;
-  cv.tabIndex = 0;
+  cv.tabIndex = 0; cv.dataset.fk = 'spectrogram';
   cv.setAttribute('role', 'application');
   cv.setAttribute('aria-roledescription', 'day by hour chart');
   const perCol = days / ncol;
-  cv.setAttribute('aria-label', `Listening by day and hour, ${fmtDay(a)} to ${fmtDay(b)}${perCol > 1.05 ? `, about ${Math.round(perCol)} days per column` : ''}. Left and right arrows move through the days, up and down through the hours, Shift with an arrow selects a range, Home and End jump to the ends, Enter zooms in.`);
+  cv.setAttribute('aria-label', `Listening by day and hour, ${fmtDay(a)} to ${fmtDay(b)}${perCol > 1.05 ? `, about ${Math.round(perCol)} days per column` : ''}. Left and right arrows move through the days, up and down through the hours, Shift with an arrow selects a range, Home and End jump to the ends, Enter zooms in, H filters by the selected hour.`);
   const ctx = cv.getContext('2d');
   ctx.scale(dpr, dpr);
 
@@ -69,7 +70,7 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
   const ink2 = css('--ink-2'), grid = css('--line'), bar = css('--series'), font = css('--font-num') || 'sans-serif';
   ctx.font = `500 12px ${font}`;
   ctx.fillStyle = ink2; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-  for (const h of [0, 6, 12, 18]) ctx.fillText(hourName(h).replace(' ', '').toLowerCase(), L - 6, h * rowH + rowH / 2);
+  for (const h of [0, 6, 12, 18]) { ctx.textBaseline = h ? 'middle' : 'top'; ctx.fillText(hourName(h).replace(' ', '').toLowerCase(), L - 6, h ? h * rowH + rowH / 2 : 0); }
   // totals strip
   const y0 = H1 + GAP + H2;
   ctx.strokeStyle = grid; ctx.lineWidth = 1;
@@ -124,10 +125,16 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
     place(cur, c, c);
     tip(e, info(c, rowAt(e)));
   });
-  cv.addEventListener('pointerleave', () => { cur.style.display = 'none'; tip(null, null); });
+  // On touch the finger lifting fires pointerleave right after pointerup; keep the reading until the next tap or scroll.
+  cv.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'mouse') return; cur.style.display = 'none'; tip(null, null); });
   cv.addEventListener('pointerdown', (e) => {
     const r = cv.getBoundingClientRect();
-    if (e.clientX - r.left < L) { const h = rowAt(e); if (h >= 0) onHour(h); return; }
+    if (e.clientX - r.left < L) { // hour labels: a mouse click filters by the hour, a tap only reads it
+      const h = rowAt(e); if (h < 0) return;
+      if (e.pointerType === 'mouse') onHour(h);
+      else { let ms = 0, pl = 0; for (let c = 0; c < ncol; c++) { ms += cellMs[c * 24 + h]; pl += cellPl[c * 24 + h]; } tip(e, tipLines(`${hourName(h)}, all days shown`, ms, pl)); }
+      return;
+    }
     drag = colAt(e); moved = false; x0 = e.clientX; cv.setPointerCapture(e.pointerId);
   });
   cv.addEventListener('pointerup', (e) => {
@@ -163,11 +170,14 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
       e.preventDefault();
       if (anchor != null && anchor !== kc) onRange(colDays(Math.min(anchor, kc))[0], colDays(Math.max(anchor, kc))[1]);
       else { const [x, y] = colDays(kc); onRange(x, y); }
+    } else if ((e.key === 'h' || e.key === 'H') && kh >= 0) {
+      e.preventDefault(); onHour(kh);
     } else if (e.key === 'Escape') { anchor = null; sel.style.display = 'none'; cur.style.display = 'none'; tip(null, null); }
   });
+  cv.addEventListener('focus', () => { if (!cv.matches(':focus-visible')) return; show(); });
   cv.addEventListener('blur', () => { cur.style.display = 'none'; tip(null, null); });
   host.replaceChildren(wrap);
-  onLayout?.({ perCol: days / ncol, height: H });
+  onLayout?.({ perCol: days / ncol, height: H, cap });
   // table view data, built only when someone opens it
   return () => ({
     columns: ['Dates', 'Total', ...Array.from({ length: 24 }, (_, h) => hourName(h))],

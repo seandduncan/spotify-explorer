@@ -35,7 +35,7 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
-html { background: var(--page); }
+html { background: var(--page); scroll-padding-top: calc(var(--toph, 57px) + var(--filth, 0px) + 12px); }
 body { margin: 0; color: var(--ink); font: 400 15px/1.5 var(--font-ui); -webkit-font-smoothing: antialiased; }
 button, input, select { font: inherit; color: inherit; }
 .hide { display: none !important; }
@@ -57,7 +57,8 @@ button, input, select { font: inherit; color: inherit; }
 .seg button:hover { color: var(--ink); background: var(--surface); }
 .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: inset 0 -2px 0 var(--series); }
 .seg.sm button { min-height: 28px; padding: 2px 10px; font-size: 13px; }
-.seg.scroll { max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
+.seg.scroll { max-width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+@media (max-width: 700px) { .seg.scroll { mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); padding-right: 24px; } }
 .field { display: inline-flex; gap: 8px; align-items: center; color: var(--ink-2); font-size: 14px; }
 .field select, .field input { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; min-height: 34px; padding: 4px 8px; max-width: 220px; color: var(--ink); }
 .field.sm select { min-height: 30px; }
@@ -92,8 +93,9 @@ main { max-width: 1480px; margin: 0 auto; padding: 0 clamp(16px, 3vw, 40px) 60px
 .search { position: relative; flex: 1 1 260px; min-width: 220px; max-width: 520px; }
 .search input { width: 100%; min-height: 36px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 4px 12px; }
 .qres { position: absolute; top: calc(100% + 6px); left: 0; right: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 6px; max-height: 60vh; overflow: auto; z-index: 40; }
-.qres button { display: grid; grid-template-columns: 76px 1fr auto; gap: 10px; width: 100%; text-align: left; background: none; border: 0; min-height: 36px; padding: 6px 8px; border-radius: 8px; cursor: pointer; align-items: baseline; }
-.qres button:hover, .qres button:focus { background: var(--surface-2); }
+.qopt { display: grid; grid-template-columns: 76px 1fr auto; gap: 10px; width: 100%; text-align: left; background: none; border: 0; min-height: 36px; padding: 6px 8px; border-radius: 8px; cursor: pointer; align-items: baseline; }
+.qopt:hover, .qopt[aria-selected="true"] { background: var(--surface-2); }
+.qopt[aria-selected="true"] { box-shadow: inset 3px 0 0 var(--series); }
 .qk { color: var(--ink-2); font-size: 13px; } .qv { color: var(--ink-2); font: 500 13px var(--font-num); font-variant-numeric: tabular-nums; }
 .chips { min-height: 30px; }
 .chip { display: inline-flex; gap: 8px; align-items: center; background: var(--accent-wash); color: var(--ink); border: 1px solid transparent; border-radius: 999px; min-height: 30px; padding: 2px 8px 2px 12px; cursor: pointer; max-width: min(440px, 100%); min-width: 0; }
@@ -104,9 +106,14 @@ main { max-width: 1480px; margin: 0 auto; padding: 0 clamp(16px, 3vw, 40px) 60px
 
 /* Hero */
 .hero { padding: 26px 0 10px; }
+.headline:focus { outline: none; }
 .headline { font: 700 clamp(30px, 4.6vw, 58px)/1.02 var(--font-num); letter-spacing: -0.012em; margin: 0; max-width: 22ch; text-wrap: balance; }
 .subline { font: 500 clamp(16px, 1.6vw, 20px)/1.35 var(--font-num); color: var(--ink-2); margin: 10px 0 18px; max-width: 70ch; }
 .spec-head { margin: 26px 0 8px; }
+.spec-head { display: flex; flex-wrap: wrap; gap: 6px 28px; align-items: flex-end; justify-content: space-between; }
+.spec-head .hint { flex: 1 1 480px; }
+.ramp-key { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--ink-2); font: 500 12px var(--font-num); }
+.ramp-bar { width: 120px; height: 10px; border-radius: 2px; background: linear-gradient(90deg, var(--ramp-1), var(--ramp-3), var(--ramp-5), var(--ramp-7)); }
 .spec { position: relative; }
 .spec canvas { display: block; cursor: crosshair; touch-action: pan-y; border-radius: 4px; }
 .spec-sel { position: absolute; top: 0; height: 192px; display: none; background: rgba(255,255,255,0.12); outline: 1px solid var(--accent); pointer-events: none; }
@@ -135,16 +142,16 @@ h3.mt { margin-top: 26px; }
 .chart-host.tall { height: 420px; }
 #calendar { height: 220px; }
 .full { margin-top: 30px; }
-#yearmonth .heat { width: 100%; table-layout: fixed; }
-#yearmonth .heat td { min-width: 0; }
+@media (min-width: 640px) { #yearmonth .heat { width: 100%; table-layout: fixed; } #yearmonth .heat td { min-width: 0; } }
 .tlink { background: none; border: 0; padding: 0; color: var(--ink); text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--axis); text-underline-offset: 3px; font: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .tlink:hover { text-decoration-color: var(--series); }
 #discover { height: 420px; }
 .scrollx { overflow-x: auto; }
 .pivotctl { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
-@media (max-width: 1100px) { .cols3 { grid-template-columns: 1fr 1fr; } .cols2, .cols2.wide-left { grid-template-columns: 1fr; } }
+.treemap-note { display: none; }
+@media (max-width: 1100px) { .cols3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cols2, .cols2.wide-left { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 700px) {
-  .cols3 { grid-template-columns: 1fr; }
+  .cols3 { grid-template-columns: minmax(0, 1fr); }
   .top { position: static; } .tools { margin-left: 0; }
   .filters { position: static; }
   .chart-host.tall { height: 360px; }
@@ -155,13 +162,12 @@ h3.mt { margin-top: 26px; }
 
 /* Touch: every control at least 44px tall */
 @media (pointer: coarse), (max-width: 820px) {
-  :root .seg button, :root .seg.sm button, :root .btn, :root .btn.sm, :root .field select, :root .field input, :root .field.sm select, :root .search input, :root .chip, :root .link, :root .skip, :root details.tbl summary, :root .qres button, :root .check { min-height: 44px; }
+  :root .seg button, :root .seg.sm button, :root .btn, :root .btn.sm, :root .field select, :root .field input, :root .field.sm select, :root .search input, :root .chip, :root .link, :root .skip, :root details.tbl summary, :root .qopt, :root .check { min-height: 44px; }
   :root details.tbl summary { display: flex; align-items: center; gap: 6px; }
 }
 @media (pointer: coarse) { :root .heat .hbtn { min-height: 44px; } :root .tlink { min-height: 44px; } }
 /* Short screens (phones in landscape): nothing sticks, so content gets the whole height */
 @media (max-height: 600px) { .top, .filters { position: static; } }
-.treemap-note { display: none; }
 
 /* Lists */
 .bars { list-style: none; margin: 0; padding: 0; }
@@ -190,7 +196,7 @@ h3.mt { margin-top: 26px; }
 .heat .colh { padding: 0 2px 4px; }
 .heat td.click { cursor: pointer; }
 .heat td.click:hover { outline: 2px solid var(--ink); outline-offset: -2px; }
-.heat .hbtn { background: none; border: 0; padding: 4px 2px; color: inherit; font: inherit; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 24px; }
+.heat .hbtn { min-width: 24px; background: none; border: 0; padding: 4px 2px; color: inherit; font: inherit; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 24px; }
 .heat .hbtn:hover { color: var(--ink); text-decoration: underline; }
 .heat .rowh .hbtn { max-width: 300px; }
 .heat .r0 { background: var(--cell-empty); }
@@ -201,6 +207,7 @@ h3.mt { margin-top: 26px; }
 /* Tables (play log and table views) */
 .log, .dtable { border-collapse: collapse; width: 100%; font-size: 14px; }
 .log th, .dtable th { text-align: left; color: var(--ink-2); font-weight: 500; border-bottom: 1px solid var(--axis); padding: 8px; white-space: nowrap; position: sticky; top: 0; background: var(--page); }
+#pivot .heat td { min-width: 56px; }
 .log td, .dtable td { border-bottom: 1px solid var(--line); padding: 6px 8px; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; text-align: right; }
 #logmore { margin-top: 12px; }

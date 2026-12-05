@@ -27,11 +27,12 @@ function offsetFn(tz) {
   const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
   const cache = new Map();
   return (t) => {
-    const h = Math.floor(t / 3600);
+    // Cached per 15 minutes of UTC: some zones change their clocks on the half or quarter hour.
+    const h = Math.floor(t / 900);
     let o = cache.get(h);
     if (o === undefined) {
-      const p = {}; for (const x of f.formatToParts(new Date(h * 3600000))) p[x.type] = +x.value;
-      o = (daysFrom(p.year, p.month, p.day) * 86400 + p.hour * 3600 + p.minute * 60) - h * 3600;
+      const p = {}; for (const x of f.formatToParts(new Date(h * 900000))) p[x.type] = +x.value;
+      o = (daysFrom(p.year, p.month, p.day) * 86400 + p.hour * 3600 + p.minute * 60) - h * 900;
       cache.set(h, o);
     }
     return o;
@@ -50,7 +51,7 @@ export function derive(ds, tz) {
   const civCache = new Map();
   let minDay = Infinity, maxDay = -Infinity;
   for (let i = 0; i < n; i++) {
-    const start = cols.end[i] - Math.round(cols.ms[i] / 1000);
+    const start = cols.end[i] - Math.ceil(cols.ms[i] / 1000);
     const lt = start + off(start);
     const d = Math.floor(lt / 86400);
     day[i] = d; hour[i] = Math.floor((lt - d * 86400) / 3600); dow[i] = (d + 3) % 7 >= 0 ? (d + 3) % 7 : (d + 3) % 7 + 7;
@@ -59,12 +60,13 @@ export function derive(ds, tz) {
     if (d < minDay) minDay = d; if (d > maxDay) maxDay = d;
     const t = cols.track[i];
     artist[i] = trackCols.artist[t]; album[i] = trackCols.album[t]; song[i] = trackCols.song[t]; kind[i] = trackCols.kind[t];
-    shuffle[i] = cols.flags[i] & 1; skip[i] = cols.rend[i] === fwd ? 1 : 0;
+    shuffle[i] = cols.flags[i] & 1; skip[i] = (cols.flags[i] & 2) || cols.rend[i] === fwd ? 1 : 0;
   }
   const y0 = civil(minDay).y, y1 = civil(maxDay).y;
   // First day each artist was ever played (any length, any filter): used by Discoveries.
   const artistFirst = new Int32Array(ds.dims.artists.length).fill(2147483647);
-  for (let i = 0; i < n; i++) if (day[i] < artistFirst[artist[i]]) artistFirst[artist[i]] = day[i];
+  // Zero-length streams (autoplay that never started) don't count as hearing an artist.
+  for (let i = 0; i < n; i++) if (cols.ms[i] > 0 && day[i] < artistFirst[artist[i]]) artistFirst[artist[i]] = day[i];
   for (let i = 0; i < n; i++) ym[i] = (year[i] - y0) * 12 + month[i] - 1;
   const D = ds.dims, tc = trackCols;
   const withArtist = (names, arr) => (i) => `${names[i]} · ${D.artists[arr[i]]}`;
