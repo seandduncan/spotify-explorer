@@ -112,6 +112,24 @@
       <details class="tbl" data-for="treemap"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Treemap table"></div></details>
     </section>
 
+    <section class="block" aria-labelledby="h-wrapped">
+      <header class="bhead"><h2 id="h-wrapped">Wrapped against your history</h2><p class="hint">Spotify doesn't let other sites read Wrapped, so bring the list yourself. In the Spotify desktop app, open your “Your Top Songs” playlist for a year, select all the songs, copy, and paste them here. Typed lines like “Song - Artist” work too. The list stays in this tab.</p></header>
+      <div class="wform">
+        <label class="field">Year <select id="wYear"></select></label>
+        <label class="field">Wrapped counted plays until <input type="date" id="wEnd"></label>
+        <label class="wpaste"><span>Your Top Songs list, in playlist order</span><textarea id="wPaste" rows="6" spellcheck="false" placeholder="https://open.spotify.com/track/…&#10;https://open.spotify.com/track/…"></textarea></label>
+        <div class="wbtns"><button type="button" class="btn" id="wGo">Compare</button> <button type="button" class="link" id="wClear">Clear</button></div>
+      </div>
+      <div id="wOut" class="hide">
+        <p id="wSummary" class="wsum"></p>
+        <div class="cols2 wide-left">
+          <div><h3>Where Wrapped put each song, and where your plays put it</h3><div id="wChart" class="chart-host"></div>
+            <details class="tbl" data-for="wrapped"><summary>Show as a table</summary><div class="tbl-body" tabindex="0" role="region" aria-label="Wrapped comparison table"></div></details></div>
+          <div><h3>Your most-played songs that Wrapped left out</h3><div id="l-wmissing" class="list" tabindex="-1"></div></div>
+        </div>
+      </div>
+    </section>
+
     <section class="block" aria-labelledby="h-pivot">
       <header class="bhead"><h2 id="h-pivot">Breakdown</h2>
         <div class="pivotctl">

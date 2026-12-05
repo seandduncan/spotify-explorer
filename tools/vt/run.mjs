@@ -89,7 +89,7 @@ async function errorsSuite() {
     ['treemap-hover-click', async () => { const b = await p.locator('#treemap').boundingBox(); await p.mouse.move(b.x + 60, b.y + 100); await p.mouse.click(b.x + 60, b.y + 100); await settle(p); await p.mouse.move(b.x + 80, b.y + 140); }],
     ['calendar-year', async () => { const o = await p.$$eval('#calYear option', os => os.map(x => x.value)); await p.selectOption('#calYear', o[o.length - 1]); }],
     ['pivot', async () => { await p.selectOption('#prow', 'hour'); await p.selectOption('#pcol', 'platform'); await p.check('#pshare'); }],
-    ['tables', async () => { for (const d of await p.$$('details.tbl summary')) await d.click(); }],
+    ['tables', () => p.evaluate(() => { for (const s of document.querySelectorAll('details.tbl summary')) if (s.offsetParent) s.click(); })],
     ['log-order', async () => { await p.click('#logorder button[data-v=long]'); await p.click('#logmore'); }],
     ['theme', () => p.click('#theme')],
     ['tz', () => p.selectOption('#tz', 'Asia/Tokyo')],
@@ -226,7 +226,7 @@ async function flowsSuite() {
   // every table view has rows
   for (const d of await p.$$('details.tbl')) { await d.$eval('summary', s => s.click()); }
   await settle(p);
-  const empty = await p.$$eval('details.tbl', ds => ds.filter(d => !d.querySelector('tbody tr')).map(d => d.dataset.for));
+  const empty = await p.$$eval('details.tbl', ds => ds.filter(d => !d.closest('.hide') && !d.querySelector('tbody tr')).map(d => d.dataset.for));
   check('flows.table-views', empty.length === 0, empty.join(', '));
   // Enter on a list item keeps focus on that item after the page redraws
   await p.click('#chips .link').catch(() => {}); await settle(p);
@@ -267,6 +267,27 @@ async function flowsSuite() {
   { await p.locator('#taste').scrollIntoViewIfNeeded(); const b = await p.locator('#taste').boundingBox(); let found = false;
     for (let x = 0.2; x < 0.95 && !found; x += 0.15) { await p.mouse.move(b.x + b.width * x, b.y + b.height * 0.7); await p.waitForTimeout(120); found = await p.evaluate(() => [...document.querySelectorAll('.tt-h')].some(e => e.getBoundingClientRect().width > 0)); }
     check('flows.tooltip-classes', found); }
+  // Wrapped comparison: paste the true top 20 (by Wrapped's rules, worked out here) as links, plus one line that matches nothing
+  {
+    const { audio } = JSON.parse(readFileSync(FIX.replace(/\.zip$/, '.rows.json'), 'utf8'));
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' });
+    const seen = new Set(), pl = new Map(), uri = new Map();
+    for (const r of audio) {
+      if (!r?.master_metadata_track_name) continue;
+      const k0 = `${r.ts}|${r.spotify_track_uri}|${r.ms_played}`; if (seen.has(k0)) continue; seen.add(k0);
+      const d = day.format(new Date(Date.parse(r.ts) - Math.ceil(r.ms_played / 1000) * 1000));
+      if (d < '2024-01-01' || d > '2024-11-15' || r.ms_played < 30000 || r.incognito_mode) continue;
+      const k = `${r.master_metadata_track_name.toLowerCase()}|${r.master_metadata_album_artist_name.toLowerCase()}`;
+      pl.set(k, (pl.get(k) || 0) + 1); if (!uri.has(k)) uri.set(k, r.spotify_track_uri.slice(14));
+    }
+    const top = [...pl].sort((x, y) => y[1] - x[1]).slice(0, 20).map(([k]) => uri.get(k));
+    await p.selectOption('#wYear', '2024');
+    await p.fill('#wPaste', [...top.map(id => `https://open.spotify.com/track/${id}?si=abc`), 'A song that is not there - Nobody'].join('\n'));
+    await p.click('#wGo'); await settle(p);
+    const sum = await p.textContent('#wSummary');
+    check('flows.wrapped-compare', /listed 21 songs; 20 are in your export/.test(sum) && /(19|20) of them make your own top 21/.test(sum) && /1 line was not found/.test(sum), sum);
+    check('flows.wrapped-local-only', p.outside.length === 0);
+  }
   // forget clears storage and returns to the welcome screen
   await p.click('#forget'); await p.click('#forget'); await p.waitForSelector('#welcome:not(.hide)', { timeout: 15000 });
   await p.reload(); await p.waitForTimeout(800);

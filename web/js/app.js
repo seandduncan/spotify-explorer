@@ -2,6 +2,7 @@ import { loadDataset, saveDataset, clearDataset } from './store.js';
 import { derive, mask, groupBy, ranked, summary, emptyFilters, civil, daysFrom, fmtDay, isoDay, parseIso, DOW, MONTHS, KIND_NAMES, hourName } from './data.js';
 import { el, tip, tapGate, heatmap, barList, dataTable, fmtInt, compact, fmtDuration } from './charts.js';
 import { spectrogram } from './spectrogram.js';
+import { parseList, matchList, rankings, compare, cutoffLabel } from './wrapped.js';
 import { echarts, chart, resizeAll, tipHtml, esc, palette, ramp, TEST } from './viz.js';
 
 const $ = (id) => document.getElementById(id);
@@ -141,7 +142,7 @@ $('forget').onclick = async () => {
 // A short id for a dataset, kept in the URL so a link (or Back) from one export is never applied to another.
 const dsId = (ds) => { let h = 2166136261 >>> 0; for (const x of [ds.n, ds.cols.end[0], ds.cols.end[ds.n - 1], ds.dims.artists.length, ds.dims.songs.length]) { h ^= x >>> 0; h = Math.imul(h, 16777619) >>> 0; } return h.toString(36).slice(0, 5); };
 function start(ds, fresh = false) {
-  S.ds = ds; S.id = dsId(ds); searchIndex = null; S.colorOf.clear(); footer(); busy('Working out local times…');
+  S.ds = ds; S.id = dsId(ds); S.w = null; searchIndex = null; S.colorOf.clear(); footer(); busy('Working out local times…');
   setTimeout(() => {
     S.v = derive(ds, S.tz);
     readHash(); setView(S.v);
@@ -284,7 +285,7 @@ function renderNow() {
   lastFilters = filterKey();
   renderFilters(); renderHero(); renderSpectrogram(); renderLabels();
   for (const k of ['artist', 'album', 'song']) renderTop(k);
-  renderTaste(); renderWeek(); renderCalendar(); renderYearMonth(); renderDiscover(); renderTreemap(); renderPivot(); renderHabits();
+  renderTaste(); renderWeek(); renderCalendar(); renderYearMonth(); renderDiscover(); renderTreemap(); renderWrapped(); renderPivot(); renderHabits();
   S.logN = 50; renderLog();
 }
 
@@ -736,6 +737,70 @@ function renderTreemap() {
       rows.push([{ text: ad.name(ar), onClick: () => toggle('artist', ar), title: 'Filter by this artist' }, { text: D.albums[al], onClick: () => toggle('album', al), title: 'Filter by this album' }, valText(B.ms, B.pl)]);
     }
     return { columns: ['Artist', 'Album', isPlays() ? 'Plays' : 'Time'], rows };
+  });
+}
+
+// ---- Wrapped against your history (see wrapped.js) ----
+function wrappedControls() {
+  const v = S.v, sel = $('wYear');
+  const years = []; for (let y = v.y1; y >= v.y0; y--) years.push(y);
+  if (!S.w) S.w = { year: civil(v.maxDay).m === 12 ? v.y1 : Math.max(v.y0, v.y1 - 1), list: null };
+  sel.replaceChildren(...years.map(y => el('option', { value: y }, String(y))));
+  sel.value = String(S.w.year);
+  const setEnd = () => { $('wEnd').value = `${S.w.year}-11-15`; $('wEnd').min = `${S.w.year}-10-01`; $('wEnd').max = `${S.w.year}-12-31`; };
+  setEnd();
+  sel.onchange = () => { S.w.year = +sel.value; setEnd(); renderWrapped(); };
+  $('wEnd').onchange = () => renderWrapped();
+  $('wGo').onclick = () => {
+    const list = parseList($('wPaste').value);
+    S.w.list = list.length ? list : null;
+    if (!list.length) { say('Paste the songs of a Your Top Songs playlist first.'); $('wPaste').focus(); return; }
+    renderWrapped(); $('wSummary').tabIndex = -1; $('wSummary').focus(); say($('wSummary').textContent);
+  };
+  $('wClear').onclick = () => { $('wPaste').value = ''; S.w.list = null; renderWrapped(); $('wPaste').focus(); };
+}
+function renderWrapped() {
+  const v = S.v, out = $('wOut');
+  if (!S.w) wrappedControls();
+  if (!S.w.list) { out.classList.add('hide'); return; }
+  out.classList.remove('hide');
+  const y = S.w.year, end = parseIso($('wEnd').value) ?? daysFrom(y, 11, 15);
+  const R = rankings(v, y, end, S.thr, S.metric);
+  const m = matchList(S.ds, S.w.list), c = compare(m, R), N = m.length;
+  const sd = v.dims.song, art = (s) => sd.sub(s);
+  const fullBy = isPlays() ? `plays of ${S.thr / 1000}s or more` : 'listening time';
+  const agree = c.rho == null ? '' : c.rho > 0.7 ? ' The two orders agree closely.' : c.rho > 0.4 ? ' The two orders broadly agree.' : ' The two orders differ a lot.';
+  $('wSummary').textContent = !R.wTotal ? `Your export has no music plays between Jan 1 and ${cutoffLabel(end)}, ${y}.`
+    : `Wrapped ${y} listed ${N} ${N === 1 ? 'song' : 'songs'}; ${c.found} ${c.found === 1 ? 'is' : 'are'} in your export. `
+    + `Applying Wrapped's rules to your plays (Jan 1 to ${cutoffLabel(end)}, 30 seconds or more, private sessions left out), ${c.inTop} of them make your own top ${N}.`
+    + (c.medianGap == null ? '' : c.medianGap === 0 ? ' Most songs sit exactly where Wrapped put them.' : ` A typical song sits ${c.medianGap} ${c.medianGap === 1 ? 'place' : 'places'} from where Wrapped put it.`) + agree
+    + (c.unmatched ? ` ${c.unmatched} ${c.unmatched === 1 ? 'line was' : 'lines were'} not found in your export.` : '');
+  // Rank against rank: on the diagonal means Wrapped agrees with your play counts.
+  const cap = N + 10, pts = m.filter(x => x.song >= 0).map(x => { const wr = R.wRank.get(x.song); return { value: [x.rank, wr && wr <= cap ? wr : cap], song: x.song, beyond: !wr || wr > cap, wr }; });
+  const host = $('wChart');
+  host.setAttribute('role', 'img'); host.setAttribute('aria-label', `Each song's Wrapped rank against its rank by your plays under Wrapped's rules, ${y}. The table below has the numbers.`);
+  chart(host, {
+    aria: { enabled: false },
+    grid: { top: 16, left: 8, right: 16, bottom: 28, containLabel: true },
+    tooltip: { trigger: 'item', formatter: (p) => { const d = pts[p.dataIndex]; if (!d) return ''; const s = d.song;
+      return tipHtml([[`${sd.name(s)} · ${art(s)}`], [`#${d.value[0]}`, 'in Wrapped'], [d.wr ? `#${d.wr}` : 'not ranked', `by your plays (${fmtInt(R.wPl[s])} by ${cutoffLabel(end)})`], [R.yRank.get(s) ? `#${R.yRank.get(s)}` : 'not ranked', `for the whole year by ${fullBy}`]]); } },
+    xAxis: { type: 'value', name: 'Wrapped rank', nameLocation: 'middle', nameGap: 26, min: 0, max: N + 1, inverse: false, axisLabel: { formatter: (x) => (x >= 1 && x <= N ? `#${x}` : '') } },
+    yAxis: { type: 'value', min: 0, max: cap + 1, inverse: true, axisLabel: { formatter: (x) => (x === cap ? `${cap}+` : x >= 1 ? `#${x}` : '') } },
+    series: [
+      { type: 'line', data: [[0, 0], [N + 1, N + 1]], symbol: 'none', silent: true, lineStyle: { color: cssVar('--axis'), type: 'dashed', width: 1 }, tooltip: { show: false } },
+      { type: 'scatter', data: pts.map(d => ({ value: d.value, itemStyle: d.beyond ? { color: 'transparent', borderColor: cssVar('--series'), borderWidth: 1.5 } : { color: cssVar('--series') } })), symbolSize: 9 },
+    ],
+  }, { click: (p) => { const d = pts[p.dataIndex]; if (p.seriesIndex === 1 && d) tapGate(`w:${d.song}`, p, () => toggle('song', d.song)); } });
+  setTable('wrapped', () => ({
+    columns: ['Wrapped', 'Song', 'Artist', `By your plays to ${cutoffLabel(end)}`, 'Plays', `Whole year by ${isPlays() ? 'plays' : 'time'}`],
+    rows: m.map(x => x.song < 0 ? [`#${x.rank}`, x.title || x.id || x.line, x.artist || '', 'not found', '', '']
+      : [`#${x.rank}`, { text: sd.name(x.song), onClick: () => toggle('song', x.song), title: 'Filter by this song' }, art(x.song), R.wRank.get(x.song) ? `#${R.wRank.get(x.song)}` : '–', fmtInt(R.wPl[x.song]), R.yRank.get(x.song) ? `#${R.yRank.get(x.song)}` : '–']),
+  }));
+  const set = S.f.sets.song;
+  barList($('l-wmissing'), {
+    items: c.missing.slice(0, 10).map(s => ({ key: s, name: sd.name(s), sub: `${art(s)} · your #${R.wRank.get(s)}`, value: R.wPl[s], valueText: `${fmtInt(R.wPl[s])} ${R.wPl[s] === 1 ? 'play' : 'plays'}`, ms: R.wMs[s], plays: R.wPl[s], active: !!set && set.has(s) })),
+    onPick: (k) => toggle('song', k), empty: 'Wrapped included every song you played most.',
+    tipLines: (it) => [[`${it.name}`], [it.valueText, `from Jan 1 to ${cutoffLabel(end)}`], ['Click to filter by this song']],
   });
 }
 

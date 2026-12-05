@@ -37,3 +37,11 @@ Calls made while building the explorer without stopping to ask. Each one can be 
 ## Left for later
 - Charts below the fold are still drawn on every filter change. With a ten-year export a filter change settles in about 150–380 ms on a laptop; drawing off-screen charts only when they scroll into view would help on older phones.
 - Clicking the same item on and off many times adds a history entry each time.
+
+## Wrapped against your history
+- Spotify's Web API can't return past Wrapped results (see the decision record linked from the project), so the listener brings the list: paste the songs of a "Your Top Songs YYYY" playlist (copied from the desktop app as track links, in playlist order), or type "Song - Artist" lines. Playlist order is Wrapped's ranking. At most 100 lines are read.
+- The pasted list is matched by Spotify track id first, then by song name and artist, then by a song name that is unique in the export. Lines that match nothing are counted and shown in the table.
+- Three rankings are compared: Wrapped as published; Wrapped's published rules applied to the export (January 1 to a cut-off that defaults to November 15 and can be changed, plays of 30 seconds or more, ranked by play count, private-session plays left out); and the whole calendar year by the page's current measure.
+- The comparison ignores the page's filters, so it always covers the whole year of music.
+- The pasted list is kept only in the open tab. It is not saved with "Remember", and nothing is sent anywhere.
+- The Wrapped data file from Spotify's account download isn't read yet: its format isn't documented, and one year of top lists is already covered by pasting.

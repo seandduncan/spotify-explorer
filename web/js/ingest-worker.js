@@ -114,6 +114,8 @@ async function ingest(files, progress) {
   const dims = {
     artists: artists.list, albums: albums.list, songs: songs.list,
     platforms: platforms.list, devices: devices.list, countries: countries.list, reasons: reasons.list,
+    // Spotify track ids (music only), so pasted Wrapped playlist links can be matched to songs.
+    trackIds: tracks.list.map(k => (typeof k === 'string' && k.startsWith('spotify:track:') ? k.slice(14) : '')),
   };
   const trackCols = {
     song: Uint32Array.from(trackSong), album: Uint32Array.from(trackAlbum), artist: Uint32Array.from(trackArtist),
