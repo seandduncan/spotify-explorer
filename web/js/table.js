@@ -25,6 +25,8 @@ export function grid(host, o) {
     });
   }
   const rankOf = new Map(); keys.forEach((k, i) => rankOf.set(k, i + 1));
+  // Grouped: rows gather under a heading row per group, groups in their own order, the sort kept inside each.
+  if (o.group) { const gOf = new Map(keys.map(k => [k, o.group.order(o.group.of(k))])); keys = [...keys].sort((x, y) => gOf.get(x) - gOf.get(y)); }
   if (q && o.search) { const out = []; for (const k of keys) if (o.search(k).toLowerCase().includes(q)) out.push(k); keys = out; }
   const total = keys.length, shown = Math.min(total, s.shown);
   const showKeys = keys.slice(0, shown);
@@ -85,7 +87,24 @@ export function grid(host, o) {
     tr.querySelector('.gopen')?.focus();
     tr.scrollIntoView({ block: 'nearest' });
   };
+  let lastG;
   showKeys.forEach((k, r) => {
+    if (o.group) {
+      const gk = o.group.of(k);
+      if (gk !== lastG) {
+        lastG = gk; const h = o.group.head(gk);
+        // one cell per column, so the columns that drop on narrow screens drop here too; sums sit under their column
+        const ghr = el('tr', { class: 'ghead' });
+        for (const c of cols) {
+          const cell = el(c.primary ? 'th' : 'td', { class: `k-${c.kind}${c.cls ? ` ${c.cls}` : ''}` });
+          if (c.primary) { cell.setAttribute('scope', 'colgroup'); cell.title = h.name; cell.append(el('span', { class: `sw${h.slot ? ` c${h.slot}` : ''}`, 'aria-hidden': 'true' }), el('span', { class: 'gh1' }, h.name), el('span', { class: 'gh2' }, h.note)); }
+          else if (h.vals?.[c.id] != null) cell.append(el('span', { class: c.kind === 'bar' ? 'cv' : null }, h.vals[c.id]));
+          ghr.append(cell);
+        }
+        if (o.actions) ghr.append(el('td', { class: 'k-act' }));
+        tb.append(ghr);
+      }
+    }
     const tr = el('tr', { 'data-k': k, class: o.selected === k ? 'sel' : null });
     if (o.selected === k) tr.setAttribute('aria-current', 'true');
     cols.forEach((c, ci) => {
@@ -132,14 +151,15 @@ export function grid(host, o) {
   });
   t.append(tb);
   // roving focus: the selected row (or the first) is the table's tab stop
-  const start = tb.querySelector(`tr[data-k="${s.focusKey}"]`) || tb.querySelector('tr.sel') || tb.rows[0];
+  const start = tb.querySelector(`tr[data-k="${s.focusKey}"]`) || tb.querySelector('tr.sel') || tb.querySelector('tr[data-k]');
   if (start) start.querySelectorAll('button').forEach(x => { x.tabIndex = 0; });
   tb.addEventListener('focusin', (e) => { const tr = e.target.closest('tr'); if (tr && +tr.dataset.k !== s.focusKey) { tb.querySelectorAll('[tabindex="0"]').forEach(x => { if (!tr.contains(x)) x.tabIndex = -1; }); tr.querySelectorAll('button').forEach(x => { x.tabIndex = 0; }); s.focusKey = +tr.dataset.k; } });
   tb.addEventListener('keydown', (e) => {
     const tr = e.target.closest('tr'); if (!tr || e.target.tagName === 'INPUT') return;
     const k = +tr.dataset.k;
-    const step = { ArrowDown: tr.nextElementSibling, ArrowUp: tr.previousElementSibling, Home: tb.rows[0], End: tb.rows[tb.rows.length - 1] }[e.key];
-    if (step !== undefined) {
+    const rows = () => tb.querySelectorAll('tr[data-k]'), near = (dir) => { let x = dir > 0 ? tr.nextElementSibling : tr.previousElementSibling; while (x && !x.dataset.k) x = dir > 0 ? x.nextElementSibling : x.previousElementSibling; return x; };
+    const step = { ArrowDown: () => near(1), ArrowUp: () => near(-1), Home: () => rows()[0], End: () => { const r = rows(); return r[r.length - 1]; } }[e.key]?.();
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
       if (!step) { if (e.key === 'ArrowDown') host.querySelector('.gmore button')?.focus(); return; }
       focusTo(step);
@@ -152,7 +172,7 @@ export function grid(host, o) {
     }
     if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); o.onOpen?.(k, { page: true }); }
     else if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey && o.onFilter) { e.preventDefault(); o.onFilter(k); }
-    else if (e.key === '-' && o.onExclude) { e.preventDefault(); const nb = tr.nextElementSibling || tr.previousElementSibling; s.focusKey = nb ? +nb.dataset.k : null; o.onExclude(k); }
+    else if (e.key === '-' && o.onExclude) { e.preventDefault(); const nb = near(1) || near(-1); s.focusKey = nb ? +nb.dataset.k : null; o.onExclude(k); }
   });
 
   const out = o.nocount ? [] : [bar];
@@ -164,7 +184,7 @@ export function grid(host, o) {
   if (total > shown) {
     const more = el('div', { class: 'gmore' });
     const b = el('button', { type: 'button', class: 'btn sm', 'data-fk': `${o.id}:more` }, `Show ${fmtInt(Math.min(o.pageSize || 100, total - shown))} more`);
-    b.onclick = () => { s.shown += o.pageSize || 100; grid(host, o); host.querySelector('tbody')?.rows[shown]?.querySelector('.gopen')?.focus(); };
+    b.onclick = () => { s.shown += o.pageSize || 100; grid(host, o); host.querySelectorAll('tbody tr[data-k]')[shown]?.querySelector('.gopen')?.focus(); };
     more.append(el('span', { class: 'hint' }, `Showing 1 to ${fmtInt(shown)} of ${fmtInt(total)}`), b);
     out.push(more);
   }

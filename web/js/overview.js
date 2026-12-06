@@ -1,10 +1,11 @@
 // Overview: one sentence that says what happened, the day-by-hour picture, the top five of each kind (each linking to
 // its page), and how taste moved over time.
-import { S, act, totals, isPlays, valOf, valText, playsLabel, tipFor, shortVal, unitFor, buckets, timeLabels, cssVar, words, cap, rangeName, pct, durUnit } from './core.js';
+import { S, act, totals, isPlays, valOf, valText, playsLabel, tipFor, shortVal, unitFor, buckets, timeLabels, cssVar, words, cap, rangeName, pct, durUnit, slotFor, topArtists } from './core.js';
 import { el, fmtInt, fmtDuration, tip, tapGate } from './charts.js';
 import { summary, ranked, fmtDay } from './data.js';
 import { spectrogram } from './spectrogram.js';
 import { grid } from './table.js';
+import { timeline } from './timeline.js';
 import { chart, tipHtml, esc, palette } from './viz.js';
 
 export const overviewPage = {
@@ -25,9 +26,9 @@ export const overviewPage = {
     const taste = el('section', { class: 'card', 'aria-labelledby': 'ov-h-taste' });
     const th = el('div', { class: 'chead' });
     const seg = el('div', { class: 'seg sm', id: 'tasteMode', role: 'group', 'aria-label': 'Show as' });
-    for (const [v, l] of [['abs', 'Amount'], ['share', 'Share of listening']]) { const b = el('button', { type: 'button', 'data-v': v, 'aria-pressed': String((S.tasteMode || 'abs') === v), 'data-fk': `tasteMode:${v}` }, l); b.onclick = () => { S.tasteMode = v; seg.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); renderTaste(); }; seg.append(b); }
+    for (const [v, l] of [['abs', 'Amount'], ['share', 'Share of listening'], ['multi', 'Each artist']]) { const b = el('button', { type: 'button', 'data-v': v, 'aria-pressed': String((S.tasteMode || 'abs') === v), 'data-fk': `tasteMode:${v}` }, l); b.onclick = () => { S.tasteMode = v; seg.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); renderTaste(); }; seg.append(b); }
     th.append(el('h2', { id: 'ov-h-taste' }, 'How your taste moved'), seg);
-    taste.append(th, el('p', { class: 'hint', id: 'tasteHint' }), el('div', { id: 'taste', class: 'chart-host tall' }), tableView('taste', 'Taste over time table'));
+    taste.append(th, el('p', { class: 'hint', id: 'tasteHint' }), el('div', { id: 'taste', class: 'chart-host tall' }), el('div', { id: 'tasteMulti', class: 'multi hide' }), tableView('taste', 'Taste over time table'));
     root.replaceChildren(
       el('div', { class: 'hero' }),
       el('div', { id: 'ovEmpty', class: 'hide' }),
@@ -127,7 +128,7 @@ function topFive(dk) {
     id: `ov-${dk}`, label: `Top ${w[`${dk}s`]}`, noun: [w[dk], w[`${dk}s`]], keys, compact: true, presorted: true, pageSize: 5, nocount: true,
     columns: [
       { id: 'rank', kind: 'rank', label: '#' },
-      { id: 'name', kind: 'text', primary: true, label: cap(w[dk]), fmt: (k) => d.name(k), sub: d.sub ? (k) => d.sub(k) : null, swatch: dk === 'artist' ? (k) => S.colorOf.get(k) || 0 : undefined },
+      { id: 'name', kind: 'text', primary: true, label: cap(w[dk]), fmt: (k) => d.name(k), sub: d.sub ? (k) => d.sub(k) : null, swatch: (k) => slotFor(dk, k) },
       isPlays() ? { id: 'plays', kind: 'bar', label: 'Plays', get: (k) => g.plays[k], fmt: (k) => fmtInt(g.plays[k]) }
         : { id: 'ms', kind: 'bar', label: 'Time', unit: u.name, get: (k) => g.ms[k], fmt: (k) => u.fmt(g.ms[k]) },
     ],
@@ -143,7 +144,8 @@ export function renderTaste() {
   const v = S.v, idx = S.idx, [a, b] = S.span;
   const { g, list, keyOf } = buckets(a, b);
   const ad = v.dims.artist, w = words();
-  const top = ranked(totals('artist'), S.metric).slice(0, 8);
+  // the coloured eight of this scope (music only); podcasts-only scopes fall back to the top shows, in grey
+  const top = topArtists().length ? topArtists() : ranked(totals('artist'), S.metric).slice(0, 8);
   const pos = new Map(top.map((k, i) => [k, i]));
   const n = list.length, ser = top.map(() => new Float64Array(n)), total = new Float64Array(n);
   const plays = isPlays();
@@ -163,16 +165,22 @@ export function renderTaste() {
   // apart, they are folded into one "Other top artists" band (named in its tooltip).
   const ss = [], greyIdx = [];
   top.forEach((k, i) => { if (slotOf(k)) ss.push({ name: ad.name(k), key: k, slot: slotOf(k), color: pal[slotOf(k) - 1], data: norm(ser[i]) }); else greyIdx.push(i); });
+  ss.sort((x, y) => x.slot - y.slot); // the palette's validated neighbour order
   if (greyIdx.length) {
     const sum = new Float64Array(n); for (const i of greyIdx) for (let k = 0; k < n; k++) sum[k] += ser[i][k];
     ss.push({ name: greyIdx.length === 1 ? ad.name(top[greyIdx[0]]) : `Other top ${w.artists} (${greyIdx.map(i => ad.name(top[i])).join(', ')})`, key: greyIdx.length === 1 ? top[greyIdx[0]] : null, slot: 0, color: cssVar('--other-2'), data: norm(sum) });
   }
   const fmtY = share ? (x) => (x > 0 && x < 1 ? '<1%' : `${Math.round(x)}%`) : u.fmt;
   const fmtTip = share ? fmtY : (x) => valText(x * u.div, x);
-  const host = document.getElementById('taste');
+  const host = document.getElementById('taste'), multi = document.getElementById('tasteMulti');
+  const many = S.tasteMode === 'multi';
+  host.classList.toggle('hide', many); multi.classList.toggle('hide', !many);
+  document.getElementById('tasteHint').textContent = many
+    ? `Your eight most-listened ${w.artists} in this selection, one chart each, all on the same scale so the shapes compare. Click a name to open that ${w.artist}; drag across bars to zoom.`
+    : `Your eight most-listened ${w.artists} in this selection, stacked over time. Each keeps its colour on every page while it stays in your top eight${greyIdx.length ? '; the rest share one grey band' : ''}. ${matchMedia('(pointer: coarse)').matches ? 'Tap a band to read it, tap again' : 'Click a band'} to open that ${w.artist}.`;
+  if (many) { multiples(multi, top, ser, total, list, g); tasteTable(ss, list, g, fmtTip, fmtY, share, total, rest, u, v); return; }
   const narrow = host.clientWidth < 600;
   host.style.height = narrow ? `${300 + 22 * Math.ceil((ss.length + (share ? 1 : 0)) / 2)}px` : '';
-  document.getElementById('tasteHint').textContent = `Your eight most-listened ${w.artists} in this selection, stacked over time. Each keeps the same colour on every page; the rest of the top eight share one grey band. ${matchMedia('(pointer: coarse)').matches ? 'Tap a band to read it, tap again' : 'Click a band'} to open that ${w.artist}.`;
   host.setAttribute('role', 'img');
   host.setAttribute('aria-label', top.length ? `Stacked chart of your top ${ss.length} ${w.artists} over time, led by ${ss.slice(0, 3).map(x => x.name).join(', ')}. The table below has the numbers.` : 'No listening in this selection.');
   chart(host, {
@@ -197,9 +205,40 @@ export function renderTaste() {
       ? { name: 'Everyone else', type: 'bar', stack: 'all', data: norm(rest), barMaxWidth: 64, itemStyle: { color: other }, silent: true }
       : { name: 'Everyone else', type: 'line', stack: 'all', symbol: 'none', data: norm(rest), lineStyle: { width: 1, color: page }, areaStyle: { color: other, opacity: 0.5 }, itemStyle: { color: other }, silent: true }] : [])],
   }, { click: (p) => { const s = ss[p.seriesIndex]; if (s && s.key != null) tapGate(`taste:${s.key}`, p, () => act.open('artist', s.key)); } });
+  tasteTable(ss, list, g, fmtTip, fmtY, share, total, rest, u, v);
+}
+
+function tasteTable(ss, list, g, fmtTip, fmtY, share, total, rest, u, v) {
   act.setTable('taste', () => ({
     columns: [g === 'day' ? 'Day' : g === 'week' ? 'Week' : 'Month', ...ss.map(s => s.name), 'Everyone else'],
     rows: list.map((x, k) => [{ text: x.label, onClick: () => act.setRange(Math.max(x.a, v.minDay), Math.min(x.b, v.maxDay)), title: 'Zoom to this period' },
       ...ss.map(s => fmtTip(s.data[k] ?? 0)), share ? fmtY(total[k] ? (rest[k] / total[k]) * 100 : 0) : fmtTip(rest[k] / u.div)]),
   }));
+}
+
+// Small multiples: one small timeline per top artist, all on the same scale (the largest bar of any of them), so the
+// shapes compare honestly; each is named above its bars and drawn in its own colour.
+function multiples(host, top, ser, total, list, g) {
+  const v = S.v, ad = v.dims.artist, plays = isPlays();
+  let max = 0; for (const s of ser) for (const x of s) if (x > max) max = x;
+  const u = unitFor(plays ? 0 : max), fmt = (x) => (plays ? `${fmtInt(x)} plays` : u.fmt(x / u.div));
+  const cells = top.map((k, i) => {
+    const sum = ser[i].reduce((x, y) => x + y, 0);
+    const cell = el('div', { class: 'mcell' }), head = el('p', { class: 'mhead' });
+    const b = el('button', { type: 'button', class: 'link', 'data-fk': `multi:${k}` }, ad.name(k));
+    b.onclick = () => act.open('artist', k);
+    head.append(el('span', { class: `sw${slotOf(k) ? ` c${slotOf(k)}` : ''}`, 'aria-hidden': 'true' }), b, el('span', { class: 'mval' }, plays ? `${fmtInt(sum)} plays` : fmtDuration(sum)));
+    const tl = el('div', { class: 'tl-host sm', id: `multi-${i}` });
+    cell.append(head, tl);
+    return [cell, tl, k, i];
+  });
+  host.replaceChildren(...cells.map(c => c[0]));
+  for (const [, tl, k, i] of cells) {
+    timeline(tl, {
+      list, g, total: ser[i], part: ser[i], scale: 'own', slot: slotOf(k), partName: ad.name(k), key: false, max: max || 1, height: 84, label: `${ad.name(k)} by ${g}, on the same scale as the others`,
+      fmt, bounds: S.span,
+      tipLines: (j) => [[list[j].label], [plays ? fmtInt(ser[i][j]) : fmtDuration(ser[i][j]), plays ? playsLabel() : 'listened'], ...(total[j] > 0 ? [[pct(ser[i][j] / total[j]), 'of all listening']] : []), ['Drag across bars to pick a range, or click one to zoom']],
+      onRange: (x, y) => act.setRange(x, y),
+    });
+  }
 }

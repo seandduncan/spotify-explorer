@@ -18,6 +18,10 @@ export const S = {
   thr: [0, 30000, 60000, 120000].includes(+store.get('thr', 30000)) ? +store.get('thr', 30000) : 30000,
   tz: store.get('tz', DEFAULT_TZ),
   route: { page: 'overview', id: null, sel: null, sort: null },
+  // Timeline view settings, shared by every page: what the bars are coloured by when no row is highlighted, and
+  // whether a highlighted row is drawn as its part of all listening or on its own scale.
+  tlBy: ['none', 'artist', 'platform'].includes(store.get('tlBy')) ? store.get('tlBy') : 'none',
+  tlScale: store.get('tlScale') === 'share' ? 'share' : 'own',
   colorOf: new Map(), tables: {}, w: null, span: [0, 0],
 };
 try { S.tz = new Intl.DateTimeFormat('en-US', { timeZone: S.tz }).resolvedOptions().timeZone; } catch { S.tz = DEFAULT_TZ; }
@@ -42,21 +46,50 @@ export function words() {
 }
 export const cap = (s) => s[0].toUpperCase() + s.slice(1);
 
-// One colour per artist for the whole dataset: the eight most-listened artists of all time keep their colour on every
-// page and in every filter. Everyone else is grey.
-// Ranked within music only, so podcasts never take a colour from an artist.
+// Colour follows the artist. Eight colours, for the eight most-listened artists of what you are looking at (music
+// only, so podcasts never take a colour; ranked by time whatever the metric, so Time/Plays never recolours):
+// - the eight most-listened artists of all time each own a "home" colour and always show in it when they are coloured;
+// - another artist in the current top eight takes the colour it had last time if that is free, else a colour picked
+//   from its id (so it tends to get the same one in every period), else the first free one;
+// - everyone else is grey.
+// So an artist who stays in the top eight as you change the time range or filters keeps its colour, and the
+// all-time favourites never change colour at all. Albums and songs take their artist's colour.
+let home = new Map(), lastSlot = new Map();
 export function assignColors() {
   const v = S.v, kc = v.dims.kind.col, out = [];
   for (let i = 0; i < v.n; i++) if (kc[i] === 0) out.push(i);
   const g = groupBy(v, Int32Array.from(out), v.dims.artist.col, v.dims.artist.size, 0);
-  S.colorOf = new Map(ranked(g, 'ms').slice(0, 8).map((k, i) => [k, i + 1]));
+  home = new Map(ranked(g, 'ms').slice(0, 8).map((k, i) => [k, i + 1]));
+  lastSlot = new Map(home);
+  S.colorOf = new Map(home);
+}
+// The top eight music artists by time in the current scope.
+export function topArtists(idx = S.idx, n = 8) {
+  const v = S.v, kc = v.dims.kind.col, ac = v.dims.artist.col, ms = new Float64Array(v.dims.artist.size);
+  for (let j = 0; j < idx.length; j++) { const i = idx[j]; if (kc[i] === 0) ms[ac[i]] += v.ms[i]; }
+  const top = [];
+  for (let k = 0; k < ms.length; k++) {
+    if (!(ms[k] > 0)) continue;
+    if (top.length < n) { top.push(k); top.sort((a, b) => ms[b] - ms[a] || a - b); }
+    else if (ms[k] > ms[top[n - 1]]) { top[n - 1] = k; top.sort((a, b) => ms[b] - ms[a] || a - b); }
+  }
+  return top;
+}
+export function scopeColors() {
+  const top = topArtists(), out = new Map(), used = new Set();
+  for (const k of top) if (home.has(k)) { out.set(k, home.get(k)); used.add(home.get(k)); }
+  const take = (k, s) => { if (s && !used.has(s)) { out.set(k, s); used.add(s); return true; } return false; };
+  for (const k of top) if (!out.has(k) && !take(k, lastSlot.get(k)) && !take(k, 1 + ((k * 2654435761) >>> 0) % 8)) for (let s = 1; s <= 8; s++) if (take(k, s)) break;
+  for (const [k, s] of out) lastSlot.set(k, s);
+  S.colorOf = out;
 }
 
-// The colour slot an entity's own charts use: an artist's colour, or that of the artist an album or song is by.
-export const slotFor = (dk, k) => S.colorOf.get(dk === 'artist' ? k : dk === 'album' ? S.ds.trackCols.albumArtist[k] : S.ds.trackCols.songArtist[k]) || 0;
+// The colour slot (1-8, 0 for grey) of an artist, or of the artist an album or song is by.
+export const artistOf = (dk, k) => (dk === 'artist' ? k : dk === 'album' ? S.ds.trackCols.albumArtist[k] : S.ds.trackCols.songArtist[k]);
+export const slotFor = (dk, k) => S.colorOf.get(artistOf(dk, k)) || 0;
 
 // ---- filtering ----
-export function refresh() { S.idx = mask(S.v, S.f); gcache.clear(); S.span = span(); }
+export function refresh() { S.idx = mask(S.v, S.f); gcache.clear(); S.span = span(); scopeColors(); }
 const gcache = new Map();
 export function totals(dk) {
   const key = `${dk}|${S.thr}`;

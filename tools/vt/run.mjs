@@ -2,7 +2,7 @@
 // offline, through real input, and prints one line per check plus a totals line. Exit 0 means nothing failed.
 // It only ever uses the synthetic export from tools/make_fixture.mjs. Never point it at real listening data in CI.
 //
-//   node tools/vt/run.mjs [--suites errors,data,flows,layout,a11y,perf] [--chrome /path/to/chrome]
+//   node tools/vt/run.mjs [--suites errors,data,flows,layout,a11y,perf,colour] [--chrome /path/to/chrome]
 //
 // Results: out/vt/summary.json, contact sheet out/vt/index.html, screenshots out/vt/shots/.
 import http from 'node:http';
@@ -17,7 +17,7 @@ const WEB = join(ROOT, 'web'), OUT = join(ROOT, 'out', 'vt'), SHOTS = join(OUT, 
 mkdirSync(SHOTS, { recursive: true });
 const argv = process.argv.slice(2);
 const opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
-const SUITES = opt('--suites', 'errors,data,flows,layout,a11y,perf').split(',');
+const SUITES = opt('--suites', 'errors,data,flows,layout,a11y,perf,colour').split(',');
 const CHROME = opt('--chrome', process.env.CHROME || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync));
 
 // ---------- fixtures ----------
@@ -539,6 +539,112 @@ async function a11ySuite() {
   }
 }
 
+// ---------- suite: colour (colour follows the artist; timeline scale and splits; grouping; small multiples) ----------
+async function colourSuite() {
+  for (const theme of ['dark', 'light']) {
+    const p = await page({ theme });
+    await load(p);
+    const T = `colour.${theme}`;
+    const go = async (pg) => { await p.evaluate((pg) => window.__LHE.go(pg), pg); await settle(p); };
+    if (theme === 'dark') {
+      // all time: the eight most-listened artists, one slot each
+      const home = await p.evaluate(() => [...window.__LHE.S.colorOf]);
+      check('colour.home-eight', home.length === 8 && new Set(home.map(x => x[1])).size === 8 && home.every(x => x[1] >= 1 && x[1] <= 8), JSON.stringify(home));
+      // a scope without the top three: the other five keep their colours, three newcomers take the free slots
+      const scoped = await p.evaluate(async (home) => {
+        const L = window.__LHE, top3 = home.filter(x => x[1] <= 3).map(x => x[0]);
+        L.S.f.not.artist = new Set(top3); L.render();
+        const a = [...L.S.colorOf];
+        L.S.f.not.artist = new Set(); L.render();
+        const back = [...L.S.colorOf];
+        L.S.f.not.artist = new Set(top3); L.render();
+        const again = [...L.S.colorOf];
+        L.S.f.not.artist = new Set(); L.render();
+        return { a, back, again, top3 };
+      }, home);
+      const hm = new Map(home), am = new Map(scoped.a);
+      const kept = [...hm].filter(([k]) => !scoped.top3.includes(k)).every(([k, s]) => am.get(k) === s);
+      const fresh = scoped.a.filter(([k]) => !hm.has(k));
+      check('colour.scope-keeps-colours', kept && scoped.a.length === 8 && new Set(scoped.a.map(x => x[1])).size === 8, JSON.stringify(scoped.a));
+      check('colour.scope-newcomers-take-free-slots', fresh.length === 3 && fresh.every(([, s]) => s <= 3), JSON.stringify(fresh));
+      check('colour.scope-back-to-all-time', JSON.stringify(scoped.back.sort()) === JSON.stringify([...home].sort()));
+      check('colour.scope-sticky', JSON.stringify(scoped.again.sort()) === JSON.stringify([...scoped.a].sort()));
+    }
+    // albums and songs carry their artist's colour (grey outside the eight), in tables, panel lists and Overview
+    const rowsOk = (sel, dk) => p.evaluate(([sel, dk]) => {
+      const L = window.__LHE, tc = L.S.ds.trackCols, rows = [...document.querySelectorAll(`${sel} tbody tr[data-k]`)];
+      const bad = rows.filter(tr => { const k = +tr.dataset.k, a = dk === 'artist' ? k : dk === 'album' ? tc.albumArtist[k] : tc.songArtist[k], s = L.S.colorOf.get(a) || 0, sw = tr.querySelector('.sw'); return !sw || (s ? !sw.classList.contains(`c${s}`) : /\bc\d\b/.test(sw.className)); });
+      const grey = rows.find(tr => !/\bc\d\b/.test(tr.querySelector('.sw')?.className || 'c1'));
+      const bg = grey ? getComputedStyle(grey.querySelector('.sw')).backgroundColor : null;
+      return { n: rows.length, bad: bad.length, greyVisible: bg == null || (bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') };
+    }, [sel, dk]);
+    for (const dk of ['album', 'song']) { const r = await rowsOk(`#ov-${dk}`, dk); check(`${T}.overview-${dk}-swatches`, r.n > 0 && !r.bad, JSON.stringify(r)); }
+    await go('albums');
+    let r = await rowsOk('#etable', 'album');
+    check(`${T}.albums-swatches`, r.n > 0 && !r.bad && r.greyVisible, JSON.stringify(r));
+    // open a row: on its own scale by default, the part fills the height and the grey totals are left out
+    await p.evaluate(() => window.__LHE.S.tlScale = 'own');
+    await p.click('#etable tbody tr:nth-child(6) .gopen'); await settle(p);
+    const own = await p.evaluate(() => { const h = document.getElementById('etl'); const ph = [...h.querySelectorAll('.tl-part path')].map(x => x.getBBox().height); return { tot: h.querySelectorAll('.tl-tot path').length, parts: ph.length, tallest: Math.max(0, ...ph), key: h.querySelector('.tl-key')?.textContent || '' }; });
+    check(`${T}.own-scale-fills`, own.tot === 0 && own.parts > 0 && own.tallest >= 70 && /own scale/.test(own.key), JSON.stringify(own));
+    r = await rowsOk('#panel', 'song');
+    check(`${T}.panel-list-swatches`, r.n > 0 && !r.bad, JSON.stringify(r));
+    await p.click('#etlhead button[data-v=share]'); await settle(p);
+    const sh = await p.evaluate(() => { const h = document.getElementById('etl'); return { tot: h.querySelectorAll('.tl-tot path').length, parts: h.querySelectorAll('.tl-part path').length, key: h.querySelector('.tl-key')?.textContent || '', stored: localStorage.getItem('tlScale'), pressed: document.querySelector('#etlhead button[data-v=share]')?.getAttribute('aria-pressed') }; });
+    check(`${T}.share-of-all`, sh.tot > 0 && sh.parts > 0 && /All listening/.test(sh.key) && sh.stored === 'share' && sh.pressed === 'true', JSON.stringify(sh));
+    const fk = await p.evaluate(() => document.activeElement?.dataset?.fk || '');
+    check(`${T}.scale-keeps-focus`, fk.endsWith(':scale:share'), fk);
+    await p.evaluate(() => { window.__LHE.S.route.sel = []; window.__LHE.schedule({ quiet: true }); }); await settle(p);
+    // colour by artist: one band per coloured artist plus everyone else, named in the key
+    await p.click('#etlhead button[data-v=artist]'); await settle(p);
+    const ba = await p.evaluate(() => { const h = document.getElementById('etl'), L = window.__LHE; return { bands: [...h.querySelectorAll('.tl-band')].map(g => g.getAttribute('class')), key: h.querySelector('.tl-key')?.textContent || '', top: L.S.v.dims.artist.name([...L.S.colorOf].sort((a, b) => a[1] - b[1])[0][0]), stored: localStorage.getItem('tlBy') }; });
+    check(`${T}.colour-by-artist`, ba.bands.length === 9 && ba.bands.at(-1).includes('c9') && ba.key.includes(ba.top.slice(0, 10)) && ba.stored === 'artist', JSON.stringify(ba));
+    await p.click('#etlhead button[data-v=own]'); await settle(p);
+    const bo = await p.evaluate(() => document.querySelectorAll('#etl .tl-band').length);
+    check(`${T}.colour-by-artist-own-scale`, bo === 8, String(bo));
+    await p.click('#etlhead button[data-v=platform]'); await settle(p);
+    const bp = await p.evaluate(() => ({ n: document.querySelectorAll('#etl .tl-band').length, key: document.querySelector('#etl .tl-key')?.textContent || '' }));
+    check(`${T}.colour-by-platform`, bp.n >= 2 && bp.n <= 8 && /iOS|Android/.test(bp.key), JSON.stringify(bp));
+    // the setting follows to the other explorer pages
+    await go('songs');
+    check(`${T}.colour-by-shared`, await p.evaluate(() => document.querySelector('#etlhead button[data-v=platform]')?.getAttribute('aria-pressed') === 'true' && document.querySelectorAll('#etl .tl-band').length > 1));
+    await p.click('#etlhead button[data-v=none]'); await settle(p);
+    if (theme === 'dark') {
+      // group by artist: heading rows, every row under its own artist, artists by their total, keys skip headings
+      await go('albums');
+      await p.click('[data-fk="t-album:group"]'); await settle(p);
+      const gr = await p.evaluate(() => {
+        const L = window.__LHE, tc = L.S.ds.trackCols, g = L.S.v.dims.artist;
+        let cur = null, bad = 0, heads = 0; const order = [];
+        for (const tr of document.querySelectorAll('#etable tbody tr')) {
+          if (tr.classList.contains('ghead')) { heads++; cur = tr.querySelector('.gh1').textContent; order.push(cur); continue; }
+          if (g.name(tc.albumArtist[+tr.dataset.k]) !== cur) bad++;
+        }
+        return { heads, bad, hash: location.hash, pressed: document.querySelector('[data-fk="t-album:group"]').getAttribute('aria-pressed'), first: order[0], top: g.name(L.S.v.dims.artist.size && [...L.S.colorOf].sort((a, b) => a[1] - b[1])[0][0]) };
+      });
+      check('colour.group-by-artist', gr.heads > 3 && !gr.bad && gr.hash.includes('group=artist') && gr.pressed === 'true' && gr.first === gr.top, JSON.stringify(gr));
+      // ↓ from the last row of a group lands on the first row of the next
+      const kb = await p.evaluate(() => { const h = [...document.querySelectorAll('#etable tbody tr.ghead')][1]; const prev = h.previousElementSibling, next = h.nextElementSibling; prev.querySelector('.gopen').focus(); return { from: prev.dataset.k, want: next.dataset.k }; });
+      await p.keyboard.press('ArrowDown');
+      const got = await p.evaluate(() => document.activeElement?.closest('tr')?.dataset.k);
+      check('colour.group-keys-skip-headings', got === kb.want, JSON.stringify({ ...kb, got }));
+      await p.reload(); await p.waitForFunction(() => window.__LHE?.S.idx && !window.__LHE.S.pending, null, { timeout: 30000 }).catch(() => {});
+    }
+    await p.ctx.close();
+  }
+  // small multiples on Overview: one small timeline per coloured artist, on one shared scale, names open the artist
+  const p = await page({ w: 1280 });
+  await load(p);
+  await p.click('#tasteMode button[data-v=multi]'); await settle(p);
+  const m = await p.evaluate(() => { const cells = [...document.querySelectorAll('#tasteMulti .mcell')]; return { n: cells.length, svgs: document.querySelectorAll('#tasteMulti svg.tl').length, maxes: new Set(cells.map(c => c.querySelector('.tl-max')?.textContent)).size, chartHidden: document.getElementById('taste').classList.contains('hide'), sw: cells.every((c, i) => c.querySelector('.sw')?.classList.contains(`c${[...window.__LHE.S.colorOf].find(x => window.__LHE.S.v.dims.artist.name(x[0]) === c.querySelector('.link').textContent)?.[1]}`)) }; });
+  check('colour.small-multiples', m.n === 8 && m.svgs === 8 && m.maxes === 1 && m.chartHidden && m.sw, JSON.stringify(m));
+  await p.click('#tasteMulti .mcell:nth-child(2) .link'); await settle(p);
+  check('colour.small-multiples-open', await p.evaluate(() => window.__LHE.S.route.sel?.[0]?.dk === 'artist'));
+  await p.screenshot({ path: join(SHOTS, 'colour-multiples.png') });
+  check('colour.no-errors', !p.errors.length, p.errors.slice(0, 3).join(' | '));
+  await p.ctx.close();
+}
+
 // ---------- suite: perf ----------
 async function perfSuite() {
   const p = await page();
@@ -557,7 +663,7 @@ async function perfSuite() {
   await p.ctx.close();
 }
 
-const SUITE_FNS = { errors: async () => { await errorsSuite(); await storageBlocked(); }, data: dataSuite, flows: flowsSuite, layout: async () => { await layoutSuite(); await reachSuite(); }, a11y: a11ySuite, perf: perfSuite };
+const SUITE_FNS = { errors: async () => { await errorsSuite(); await storageBlocked(); }, data: dataSuite, flows: flowsSuite, layout: async () => { await layoutSuite(); await reachSuite(); }, a11y: a11ySuite, perf: perfSuite, colour: colourSuite };
 for (const s of SUITES) { try { await SUITE_FNS[s](); } catch (e) { check(`${s}.crashed`, false, e.message.split('\n')[0]); } }
 await browser.close(); server.close();
 

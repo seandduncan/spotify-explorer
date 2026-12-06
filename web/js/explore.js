@@ -1,20 +1,45 @@
 // The Artists, Albums and Songs pages: a summary line, listening over the range, and a table of every one.
-import { S, act, totals, fromTo, isPlays, valOf, tipFor, pct, durUnit, unitFor, buckets, series, words, cap, shortDay, prevRange, cached, rangeName, plural, copyFilters, fmtChange, slotFor, perDayChange } from './core.js';
-import { el, fmtInt } from './charts.js';
-import { mask, groupBy, isoDay } from './data.js';
+import { S, act, totals, fromTo, isPlays, valOf, tipFor, pct, durUnit, unitFor, buckets, series, words, cap, shortDay, prevRange, cached, rangeName, plural, copyFilters, fmtChange, slotFor, perDayChange, artistOf, topArtists } from './core.js';
+import { el, fmtInt, fmtDuration } from './charts.js';
+import { mask, groupBy, isoDay, ranked } from './data.js';
 import { grid } from './table.js';
-import { timeline } from './timeline.js';
+import { timeline, tlControls } from './timeline.js';
 import { rowsOf } from './detail.js';
 
+
+// The timeline's bars split into bands: the scope's coloured top artists (in their own colours) or its platforms
+// (the most-used seven in slots 1-7), each with one grey band for everyone else. Bands sum to the totals.
+function bands(by, bk, total) {
+  const v = S.v, idx = S.idx, n = bk.list.length, plays = isPlays();
+  let keys, col, nameOf, slotOf;
+  if (by === 'artist') { keys = topArtists().filter(k => S.colorOf.has(k)); col = v.dims.artist.col; nameOf = (k) => v.dims.artist.name(k); slotOf = (k) => S.colorOf.get(k); }
+  else {
+    const d = v.dims.platform, g = totals('platform');
+    keys = ranked(g, 'ms').filter(k => g.ms[k] > 0).slice(0, 7); col = d.col; nameOf = (k) => d.name(k); slotOf = (k) => keys.indexOf(k) + 1;
+  }
+  if (!keys.length) return null;
+  const pos = new Map(keys.map((k, i) => [k, i])), vals = keys.map(() => new Float64Array(n));
+  for (let j = 0; j < idx.length; j++) {
+    const i = idx[j], p = pos.get(col[i]); if (p === undefined) continue;
+    const b = bk.keyOf(i); if (b < 0 || b >= n) continue;
+    vals[p][b] += plays ? (v.ms[i] >= S.thr ? 1 : 0) : v.ms[i];
+  }
+  const rest = new Float64Array(n); for (let b = 0; b < n; b++) { let t = total[b]; for (const x of vals) t -= x[b]; rest[b] = Math.max(0, t); }
+  // in slot order, the palette's validated neighbour order, so touching bands always stay tellable apart
+  const out = keys.map((k, i) => ({ slot: slotOf(k), name: nameOf(k), vals: vals[i] })).sort((x, y) => x.slot - y.slot);
+  if (rest.some(x => x > 0)) out.push({ slot: 0, name: by === 'artist' ? 'Everyone else' : 'Other platforms', vals: rest });
+  return out;
+}
 
 export const explorePage = (dk) => {
   let tl = null, partOf = () => null, ht = 0;
   const selKey = () => (S.route.sel?.[0]?.dk === dk ? S.route.sel[0].key : null);
-  const showPart = (k) => tl?.setPart(partOf(k), k == null ? 0 : slotFor(dk, k));
+  const showPart = (k) => tl?.setPart(partOf(k), k == null ? 0 : slotFor(dk, k), k == null ? undefined : S.v.dims[dk].name(k));
   return {
   mount(root) {
     root.replaceChildren(
       el('p', { class: 'psum', id: 'esum' }),
+      el('div', { id: 'etlhead' }),
       el('div', { class: 'tl-host', id: 'etl' }),
       el('div', { id: 'etable', class: 'gtable' }),
     );
@@ -47,14 +72,22 @@ export const explorePage = (dk) => {
     document.getElementById('esum').textContent = keys.length
       ? `${plural(keys.length, w[dk], w[`${dk}s`])} ${a === b ? 'on' : 'in'} ${rangeName(a, b).replace(/^All time$/, 'all your history')}. ${d.full ? d.full(top) : d.name(top)} leads with ${pct(valOf(g.ms[top], g.plays[top]) / (tot || 1))} of ${isPlays() ? 'plays' : 'listening'}.`
       : `No ${w[`${dk}s`]} in this selection.`;
-    // timeline: all listening in grey, the open row's part in colour
+    // timeline: all listening in grey (or split by artist or platform), the open or hovered row's part in colour
+    document.getElementById('etlhead').replaceChildren(tlControls(`e${dk}`));
     const bk = buckets(...S.span), sr = series(S.idx, bk), u = unitFor(Math.max(...sr.ms));
     partOf = (k) => (k == null ? null : series(rowsOf(dk, k), bk).val);
-    const sk = selKey();
+    const sk = selKey(), stack = S.tlBy === 'none' ? null : bands(S.tlBy, bk, sr.val);
+    const fmtV = (x) => (isPlays() ? `${fmtInt(x)} ${x === 1 ? 'play' : 'plays'}` : fmtDuration(x));
     tl = timeline(document.getElementById('etl'), {
-      list: bk.list, g: bk.g, total: sr.val, part: partOf(sk), slot: sk == null ? 0 : slotFor(dk, sk), label: `Listening by ${bk.g}`, bounds: S.span,
+      list: bk.list, g: bk.g, total: sr.val, part: partOf(sk), slot: sk == null ? 0 : slotFor(dk, sk), partName: sk == null ? null : d.name(sk),
+      scale: S.tlScale, stack, label: `Listening by ${bk.g}`, bounds: S.span,
       fmt: (x) => (isPlays() ? `${fmtInt(x)} plays` : u.fmt(x / u.div)),
-      tipLines: (i) => tipFor(bk.list[i].label, sr.ms[i], sr.pl[i], [['Drag across bars to pick a range, or click one to zoom']]),
+      tipLines: (i) => {
+        const o = tl?.o, extra = [];
+        if (o?.part) extra.push([fmtV(o.part[i]), `${o.partName}${sr.val[i] > 0 ? `, ${pct(o.part[i] / sr.val[i])} of this ${bk.g}` : ''}`]);
+        else if (o?.stack) for (const x of o.stack) if (x.vals[i] > 0) extra.push([fmtV(x.vals[i]), x.name]);
+        return tipFor(bk.list[i].label, sr.ms[i], sr.pl[i], [...extra, ['Drag across bars to pick a range, or click one to zoom']]);
+      },
       onRange: (x, y) => act.setRange(x, y),
     });
 
@@ -90,9 +123,23 @@ export const explorePage = (dk) => {
     const change = (k) => { if (!extra.prev) return null; const p = valOf(extra.prev.ms[k], extra.prev.plays[k]), c = valOf(g.ms[k], g.plays[k]); return p > 0 ? perDayChange(c, curDays, p, prevDays) : c > 0 ? 'new' : null; };
     const metricCol = isPlays() ? 'plays' : 'ms';
     const sort = S.route.sort || { col: metricCol, dir: 'desc' };
+    // Albums and songs can be grouped under their artist: artists in order of their own total, rows sorted inside.
+    const grouped = dk !== 'artist' && S.route.group === 'artist';
+    let group = null;
+    if (grouped) {
+      const ga = totals('artist'), byA = new Map();
+      for (const k of keys) { const a2 = artistOf(dk, k); let x = byA.get(a2); if (!x) byA.set(a2, x = { n: 0, ms: 0, plays: 0 }); x.n++; x.ms += g.ms[k]; x.plays += g.plays[k]; }
+      const order = new Map([...byA.keys()].sort((x, y) => valOf(ga.ms[y], ga.plays[y]) - valOf(ga.ms[x], ga.plays[x]) || x - y).map((a2, i) => [a2, i]));
+      group = {
+        of: (k) => artistOf(dk, k), order: (gk) => order.get(gk),
+        head: (gk) => { const x = byA.get(gk); return { name: v.dims.artist.name(gk), slot: S.colorOf.get(gk) || 0, note: plural(x.n, w[dk], w[`${dk}s`]), vals: { ms: u2.fmt(x.ms), plays: fmtInt(x.plays), share: pct(isPlays() ? x.plays / (totPl || 1) : x.ms / (totMs || 1)) } }; },
+      };
+    }
+    const groupBtn = dk === 'artist' ? null : el('button', { type: 'button', class: 'btn sm quiet', 'aria-pressed': String(grouped), 'data-fk': `t-${dk}:group` }, `Group by ${w.artist}`);
+    if (groupBtn) groupBtn.onclick = () => { S.route.group = grouped ? null : 'artist'; act.render({ quiet: true, keepPanel: true, fk: `t-${dk}:group` }); };
     const cols = [
       { id: 'rank', kind: 'rank', label: '#', hidden: sort.col !== metricCol || sort.dir !== 'desc' },
-      { id: 'name', kind: 'text', primary: true, label: cap(w[dk]), get: (k) => d.name(k).toLowerCase(), fmt: (k) => d.name(k), sub: d.sub ? (k) => d.sub(k) : null, swatch: dk === 'artist' ? (k) => S.colorOf.get(k) || 0 : undefined, csv: (k) => d.name(k) },
+      { id: 'name', kind: 'text', primary: true, label: cap(w[dk]), get: (k) => d.name(k).toLowerCase(), fmt: (k) => d.name(k), sub: d.sub && !grouped ? (k) => d.sub(k) : null, swatch: (k) => slotFor(dk, k), csv: (k) => d.name(k) },
       ...(d.sub ? [{ id: 'by', kind: 'text', label: 'Artist', hidden: true, get: (k) => d.sub(k), fmt: (k) => d.sub(k), csv: (k) => d.sub(k) }] : []),
       { id: 'ms', kind: isPlays() ? 'num' : 'bar', label: 'Time', unit: u2.name, get: (k) => g.ms[k], fmt: (k) => u2.fmt(g.ms[k]), csv: (k) => (g.ms[k] / 3.6e6).toFixed(2), csvLabel: 'Hours' },
       { id: 'plays', kind: isPlays() ? 'bar' : 'num', label: 'Plays', get: (k) => g.plays[k], fmt: (k) => fmtInt(g.plays[k]), csv: (k) => g.plays[k] },
@@ -109,6 +156,7 @@ export const explorePage = (dk) => {
       id: `t-${dk}`, label: `${cap(w[`${dk}s`])}, ${rangeName(a, b)}`, noun: [w[dk], w[`${dk}s`]], keys, columns: cols, sort, pageSize: 100,
       onSort: (col, dir) => { S.route.sort = { col, dir }; act.render({ quiet: true, keepPanel: true }); },
       search: d.full ? (k) => d.full(k) : (k) => d.name(k), filterLabel: `Filter ${w[`${dk}s`]}`,
+      group, extraTools: groupBtn ? [groupBtn] : null,
       selected: sk, csv: `${w[`${dk}s`]}-${rangeName(a, b).replace(/\W+/g, '-').toLowerCase()}`,
       onOpen: (k, o) => (o.page ? act.go(dk, k) : act.open(dk, k, { step: o.step })),
       onFilter: (k) => act.toggle(dk, k), onExclude: (k) => act.exclude(dk, k),

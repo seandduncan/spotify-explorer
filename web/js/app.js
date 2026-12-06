@@ -224,6 +224,7 @@ function hashFor(route = S.route, f = S.f) {
   for (const [d, set] of Object.entries(f.sets)) if (set.size) o[d] = [...set].join('.');
   for (const [d, set] of Object.entries(f.not)) if (set.size) o[`-${d}`] = [...set].join('.');
   if (route.sort) o.sort = `${route.sort.col}.${route.sort.dir}`;
+  if (route.group) o.group = route.group;
   if (route.sel?.length) o.sel = route.sel.map(s => `${s.dk}.${s.key}`).join(',');
   if (Object.keys(o).some(x => f.sets[x] || x[0] === '-' || x === 'sel') || route.id != null) o.d = S.id;
   const q = new URLSearchParams(o).toString();
@@ -261,6 +262,7 @@ function readHash() {
   const route = { page: 'overview', id: null, sel: [], sort: null };
   if (PAGES[page]) route.page = page;
   else if (DETAIL.has(page) && sameData && /^\d+$/.test(id || '') && +id < S.v.dims[page].size) { route.page = page; route.id = +id; }
+  if (p.get('group') === 'artist' && (route.page === 'albums' || route.page === 'songs')) route.group = 'artist';
   const so = p.get('sort'); if (so && /^[a-z0-9]+\.(asc|desc)$/.test(so)) { const [col, dir] = so.split('.'); route.sort = { col, dir }; }
   if (sameData) for (const s of (p.get('sel') || '').split(',')) {
     const [dk, key] = s.split('.');
@@ -327,10 +329,11 @@ function closePanel() {
   render({ quiet: true, panel: 'closed', fk: panelReturn || 'main' });
   return true;
 }
-// ↑/↓ buttons in the panel: step to the next or previous row of the page's table.
+// ↑/↓ buttons in the panel: step to the next or previous row of the page's table (passing over group headings).
+const rowSib = (tr, dir) => { let x = tr; do x = dir > 0 ? x.nextElementSibling : x.previousElementSibling; while (x && !x.dataset.k); return x; };
 function stepPanel(dir) {
   const tr = $('main').querySelector('tbody tr.sel'); if (!tr) return;
-  const nb = dir > 0 ? tr.nextElementSibling : tr.previousElementSibling; if (!nb) return;
+  const nb = rowSib(tr, dir); if (!nb) return;
   const top = S.route.sel[0];
   open(top.dk, +nb.dataset.k, { step: true });
   if (!document.activeElement?.closest('#main tbody')) afterRender(() => say($('pTitle').textContent));
@@ -369,7 +372,7 @@ Object.assign(act, { render, go, toggle, exclude, setRange, open, say, clearFilt
 let gen = 0, frame = 0, timer = 0, lastFilters = null, waiters = [], pendingOpts = {};
 function filterKey() { return JSON.stringify([S.f.from, S.f.to, [...S.f.kinds].sort(), Object.entries(S.f.sets).filter(([, x]) => x.size).map(([k, x]) => [k, [...x].sort()]), Object.entries(S.f.not).filter(([, x]) => x.size).map(([k, x]) => [k, [...x].sort()])]); }
 let lastView = '';
-const viewKey = () => `${S.metric}|${S.thr}|${S.tz}|${JSON.stringify(S.route.sort)}`;
+const viewKey = () => `${S.metric}|${S.thr}|${S.tz}|${JSON.stringify(S.route.sort)}|${S.route.group || ''}|${S.tlBy}|${S.tlScale}`;
 function afterRender(fn) { if (S.pending) waiters.push(fn); else fn(); }
 function render(opts = {}) {
   if (!S.v) return;
@@ -527,7 +530,7 @@ function renderPanel(o) {
   // ↑/↓ step through the page's list when the panel shows one of its rows; Back appears after drilling in.
   const row = sel.length === 1 && $('main').querySelector('tbody tr.sel');
   $('pNav').classList.toggle('hide', !row);
-  if (row) { $('pPrev').disabled = !row.previousElementSibling; $('pNext').disabled = !row.nextElementSibling; if (o.panel) row.scrollIntoView({ block: 'nearest' }); }
+  if (row) { $('pPrev').disabled = !rowSib(row, -1); $('pNext').disabled = !rowSib(row, 1); if (o.panel) row.scrollIntoView({ block: 'nearest' }); }
   $('pBack').classList.toggle('hide', sel.length < 2);
   const top = sel[sel.length - 1], w = words();
   const nameOf = (s) => (s.dk === 'year' ? String(s.key) : S.v.dims[s.dk].name(s.key));

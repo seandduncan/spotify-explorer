@@ -4,7 +4,7 @@ import { S, act, totals, fromTo, isPlays, valOf, valText, playsLabel, tipFor, pc
 import { el, fmtInt, fmtDuration } from './charts.js';
 import { mask, ranked, groupBy, summary, DOW, MONTHS, hourName, daysFrom, civil } from './data.js';
 import { grid } from './table.js';
-import { timeline } from './timeline.js';
+import { timeline, tlControls } from './timeline.js';
 import { chart, tipHtml } from './viz.js';
 
 // Rows of the current scope that belong to one entity.
@@ -86,7 +86,7 @@ export function renderDetail(root, dk, key, { compact = false } = {}) {
   const [a, b] = fromTo(), bk = buckets(a, b);
   const sr = series(rows, bk);
   const tlh = host('tl-host', `dtl-${compact ? 'p' : 'm'}`);
-  out.push(section(`${cap(w[dk])} listening, ${rangeName(a, b).replace(/^All time$/, 'all time')}`, tlh));
+  out.push(section(`${cap(w[dk])} listening, ${rangeName(a, b).replace(/^All time$/, 'all time')}`, tlControls(`d${compact ? 'p' : 'm'}`, { by: false }), tlh));
   // by year with its rank (all years, ignoring the time range): a chart on the page, one line in the panel
   const yh = compact ? el('p', { class: 'rankline' }) : host('chart-host short', `dyr-m`);
   if (compact) out.push(yh); else out.push(section('By year, and its rank that year', yh));
@@ -114,11 +114,13 @@ export function renderDetail(root, dk, key, { compact = false } = {}) {
   root.replaceChildren(...out);
 
   // charts once in the DOM (they need a width)
-  const u = unitFor(Math.max(...sr.ms)), slot = slotFor(dk, key);
+  // On its own scale by default; "Share of all" draws it over all listening in grey, on the same axis.
+  const share = S.tlScale === 'share', every = share ? series(S.idx, bk) : null;
+  const u = unitFor(Math.max(...(share ? every.ms : sr.ms))), slot = slotFor(dk, key);
   timeline(tlh, {
-    list: bk.list, g: bk.g, total: sr.val, part: sr.val, slot, bounds: [a, b], label: `${d.name(key)} by ${bk.g}`,
+    list: bk.list, g: bk.g, total: share ? every.val : sr.val, part: sr.val, slot, partName: d.name(key), scale: S.tlScale, bounds: [a, b], label: `${d.name(key)} by ${bk.g}`,
     fmt: (x) => (isPlays() ? `${fmtInt(x)} plays` : u.fmt(x / u.div)),
-    tipLines: (i) => tipFor(bk.list[i].label, sr.ms[i], sr.pl[i], [['Click to zoom to this']]),
+    tipLines: (i) => tipFor(bk.list[i].label, sr.ms[i], sr.pl[i], [...(share && every.val[i] > 0 ? [[pct(sr.val[i] / every.val[i]), `of all listening that ${bk.g}`]] : []), ['Click to zoom to this']]),
     onRange: (x, y) => act.setRange(x, y),
   });
   if (compact) rankLine(yh, dk, key); else yearBars(yh, dk, key, slot);
@@ -133,7 +135,7 @@ function localGrid(h, dk, keys, g, sub, compact = true) {
     id: h.id, label: cap(w[`${dk}s`]), noun: [w[dk], w[`${dk}s`]], compact: true, presorted: true, pageSize: 10, keys,
     columns: [
       { id: 'rank', kind: 'rank', label: '#' },
-      { id: 'name', kind: 'text', primary: true, label: cap(w[dk]), fmt: (k) => d.name(k), sub: sub === 'nosub' ? null : (k) => d.sub?.(k) },
+      { id: 'name', kind: 'text', primary: true, label: cap(w[dk]), fmt: (k) => d.name(k), sub: sub === 'nosub' ? null : (k) => d.sub?.(k), swatch: (k) => slotFor(dk, k) },
       isPlays() ? { id: 'plays', kind: 'bar', label: 'Plays', get: (k) => g.plays[k], fmt: (k) => fmtInt(g.plays[k]) }
         : { id: 'ms', kind: 'bar', label: 'Time', unit: u.name, get: (k) => g.ms[k], fmt: (k) => u.fmt(g.ms[k]) },
     ],
