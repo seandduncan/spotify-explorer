@@ -2,17 +2,22 @@
 // field's values in what you are looking at, biggest first with their share, ticked when coloured. Ticking or
 // unticking applies at once (the page redraws behind it); the picks are kept for this export, on every page.
 // Keyboard: the search box, then one tab stop for the list (arrows move, Space ticks), then the buttons. Escape or
-// Done closes it and puts focus back on the button that opened it.
+// Done closes it and puts focus back on the button that opened it. It sits in the tab order as if it came right after
+// that button: Shift+Tab from the search box goes back to the button, Tab from Done goes on to the control after it;
+// either way it closes, as it does when focus or a click goes anywhere else (like the time and settings popovers).
+// It opens under the timeline (not over it), so the bars it recolours stay in view; on phones it is a bottom sheet.
 import { S, act, totals, isPlays, valOf, pct, fieldColors, isPicked, togglePick, setPicks, words, COLOR_FIELDS } from './core.js';
 import { el } from './charts.js';
 
 const ROWS = 150;
 let box = null, cur = null; // cur: { fk, field, q, rank, total, active }
 
-const nouns = (f) => {
+export const nouns = (f) => {
   const w = words();
   return { artist: [w.artist, w.artists], album: [w.album, w.albums], song: [w.song, w.songs], platform: ['platform', 'platforms'], device: ['device', 'devices'], country: ['country', 'countries'] }[f] || ['value', 'values'];
 };
+// Elements Tab stops at, in order (visible, enabled, not taken out of the tab order).
+const tabbable = (root) => [...root.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')].filter(x => x.tabIndex >= 0 && !x.disabled && x.getClientRects().length && !x.closest('.hide, [hidden], [inert]'));
 const anchor = () => (cur ? document.querySelector(`[data-fk="${CSS.escape(cur.fk)}"]`) : null);
 export const pickerOpenFor = (fk) => !!cur && cur.fk === fk;
 
@@ -21,6 +26,15 @@ function ensureBox() {
   box = el('div', { id: 'cpop', class: 'pop cpop hide', role: 'dialog', 'aria-labelledby': 'cpop-h' });
   box.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+    else if (e.key === 'Tab') {
+      const fs = tabbable(box), first = fs[0], last = fs[fs.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); close(true); }
+      else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault(); const a = anchor(); close(false);
+        const all = tabbable(document.body).filter(x => !box.contains(x)), i = all.indexOf(a);
+        (all[i + 1] || a)?.focus();
+      }
+    }
   });
   document.body.append(box);
   // Closes when you click or tab away from it (but not when the click is on the button that opened it).
@@ -40,8 +54,8 @@ export function openPicker(btn, field) {
   rank();
   build();
   box.classList.remove('hide'); btn.setAttribute('aria-expanded', 'true');
-  place();
-  box.querySelector('.cp-find').focus();
+  place(true);
+  box.querySelector('.cp-find').focus({ preventScroll: true });
 }
 function close(focus) {
   if (!cur) return;
@@ -49,11 +63,29 @@ function close(focus) {
   box.classList.add('hide');
   if (a) { a.setAttribute('aria-expanded', 'false'); if (focus) a.focus(); }
 }
-function place() {
+// Under the timeline the button belongs to, right-aligned with the button, so the bars stay visible while you tick.
+// On phones the CSS makes it a bottom sheet. When it opens, the page scrolls (if it must) so the timeline and the
+// popover are both in view, keeping the timeline's top in view first (on phones its key and bars, above the sheet).
+const sheet = () => matchMedia('(max-width: 640px)').matches;
+function place(opening) {
   const a = anchor(); if (!a) return;
-  const r = a.getBoundingClientRect(), vw = document.documentElement.clientWidth, w = box.offsetWidth;
-  box.style.left = `${Math.max(8, Math.min(vw - w - 8, r.right - w)) + scrollX}px`;
-  box.style.top = `${r.bottom + 6 + scrollY}px`;
+  const head = a.closest('.tl-head'), host = head?.parentElement?.nextElementSibling?.classList.contains('tl-host') ? head.parentElement.nextElementSibling : null;
+  if (sheet()) { box.style.left = ''; box.style.top = ''; }
+  else {
+    const r = a.getBoundingClientRect(), below = (host || a).getBoundingClientRect(), vw = document.documentElement.clientWidth, w = box.offsetWidth;
+    box.style.left = `${Math.max(8, Math.min(vw - w - 8, r.right - w)) + scrollX}px`;
+    box.style.top = `${below.bottom + 6 + scrollY}px`;
+  }
+  if (!opening) return;
+  // what stays stuck at the top of the window (the header; on narrow screens the page tabs too)
+  let bar = 0;
+  for (const t of document.querySelectorAll('#side, #top')) { const r = t.getBoundingClientRect(); if (/sticky|fixed/.test(getComputedStyle(t).position) && r.height < innerHeight / 2 && r.top <= 1) bar = Math.max(bar, r.bottom); }
+  // on a phone the bars matter more than the controls above them, which may scroll away under the header
+  const top = (sheet() ? host || a : head || a).getBoundingClientRect().top;
+  const need = sheet() ? (host || a).getBoundingClientRect().bottom + 8 - box.getBoundingClientRect().top : box.getBoundingClientRect().bottom + 8 - innerHeight;
+  const dy = Math.min(Math.max(0, need), top - bar - 8);
+  if (dy > 0) scrollBy(0, dy);
+  else if (top < bar) scrollBy(0, top - bar - 8);
 }
 // After the page redraws: keep the popover on its (new) button with fresh numbers, or close it if the button is gone.
 export function syncPicker() {
@@ -111,7 +143,7 @@ function status() {
   const [, many] = nouns(cur.field), n = fieldColors(cur.field).size, picked = isPicked(cur.field);
   box.querySelector('.cp-hint').textContent = picked
     ? `${n} of 8 picked. They keep their colours on every page; everything else is grey.`
-    : `Automatic: the biggest ${many} here are coloured. Tick any ${nouns(cur.field)[0]} to choose your own instead, up to eight.`;
+    : `Automatic: the biggest ${many} here are coloured. Tick another to swap it in for the smallest, or untick all to start from none.`;
   box.querySelector('.cp-reset').disabled = !picked;
   box.querySelector('.cp-none').disabled = picked && !n;
 }
@@ -140,7 +172,7 @@ function fill() {
       cur.active = k;
       const r = togglePick(cur.field, k);
       const n = fieldColors(cur.field).size;
-      act.say(r ? `${name(k)} coloured${n === 1 ? '; the automatic colours are off, tick more to add them' : ''}. ${n} of 8 picked.` : `${name(k)} back to grey. ${n} of 8 picked.`);
+      act.say(r.on ? `${name(k)} coloured${r.out != null ? `, in place of ${name(r.out)}, which is grey now` : ''}. ${n} of 8 picked.` : r.on === null ? 'Eight colours at most. Untick one first.' : `${name(k)} back to grey. ${n} of 8 picked.`);
       after();
     });
     box1.addEventListener('focus', () => rove(box1));

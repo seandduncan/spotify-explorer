@@ -18,8 +18,10 @@ const sv = (tag, attrs = {}) => { const e = document.createElementNS(NS, tag); f
 // - stack: [{ slot, name, vals, key, off }] bands drawn instead of the grey totals when nothing is highlighted (slot 0
 //   is the grey "everyone else" band). The bands sum to the totals. other: whether the grey band is drawn; off: a
 //   coloured band hidden from the key. Without all of them the bars are on the visible bands' own scale.
-//   otherNote says why the grey band is missing. onKey(key) (key null for the grey band) makes the key's names
-//   buttons that hide or show their band.
+//   otherNote says why the grey band is missing; with otherShow it ends in a "Show it" button that shows the band.
+//   onKey(key) (key null for the grey band) makes the key's names buttons that hide or show their band.
+// A highlighted part with no colour of its own (slot 0) is drawn in the app's single-series orange, never in the
+// greys used for all listening and for "Everyone else", so a highlight is never read as the rest.
 // A key above the bars names every colour on show, so colour is never the only cue.
 export function timeline(host, o) {
   const api = { o, setPart(p, slot, name) { if (p == null && o.part == null) return; o.part = p; if (slot !== undefined) o.slot = slot; if (name !== undefined) o.partName = name; api.draw(o.scale !== 'own' && !o.stack); } };
@@ -47,6 +49,7 @@ function keyOf(o, host) {
   } else if (o.stack) {
     for (const x of o.stack) items.push([x.slot ? `c${x.slot}` : 'ctot', x.name, o.onKey ? { key: x.slot ? x.key : null, on: x.slot ? !x.off : o.other !== false } : null]);
     if (o.otherNote) items.push([null, o.otherNote]);
+    if (o.otherNote && o.otherShow && o.onKey) items.push([null, 'Show it', { show: true }]);
   }
   else items.push(['ctot', o.totalName || 'All listening']);
   const p = document.createElement('p');
@@ -54,6 +57,14 @@ function keyOf(o, host) {
   if (o.stack && !o.part && o.onKey) { p.setAttribute('role', 'group'); p.setAttribute('aria-label', 'Key. Each name hides or shows its part of the bars'); }
   for (const [cls, name, btn] of items) {
     const it = document.createElement(btn ? 'button' : 'span'); it.className = cls ? 'tl-ki' : 'tl-ki note';
+    if (btn?.show) {
+      // "Show it" after the note: shows the grey band, and focus moves to its name in the key
+      const other = o.stack.find(x => !x.slot)?.name || 'the rest';
+      it.type = 'button'; it.className = 'tl-ki tl-kshow link'; it.textContent = name; it.dataset.fk = `${host.id}:key:show`;
+      it.setAttribute('aria-label', `Show ${other}`);
+      it.onclick = () => o.onKey(null, `${host.id}:key:other`, true, other);
+      p.append(it); continue;
+    }
     if (btn) {
       it.type = 'button'; it.classList.add('tl-kb'); it.setAttribute('aria-pressed', String(btn.on)); it.dataset.fk = `${host.id}:key:${btn.key ?? 'other'}`;
       it.title = `${btn.on ? 'Hide' : 'Show'} ${name} in the bars`;
@@ -190,7 +201,10 @@ function roundTop(x, y, w, h, r) {
 // "Colour by" (explorer pages only) splits the bars by a field's coloured values when no row is highlighted, with
 // "Choose colours" to pick which values get the colours; "Scale" says whether a highlighted row (or the coloured
 // bands) fill the height on their own scale, or sit inside all listening as their share of it.
-export function tlControls(id, { by = true } = {}) {
+// query: on the explorer pages, a function that opens the same values on the Query page ("Open in Query").
+// otherHidden: the grey band's name when it is hidden automatically on Share of all; the Share button then says so,
+// since without it Own and Share of all draw the same bars.
+export function tlControls(id, { by = true, query = null, otherHidden = null } = {}) {
   const box = document.createElement('div'); box.className = 'tl-head';
   const seg = (name, key, opts, fk) => {
     const wrap = document.createElement('div'); wrap.className = 'tl-ctl';
@@ -199,6 +213,10 @@ export function tlControls(id, { by = true } = {}) {
     for (const [v, l] of opts) {
       const b = document.createElement('button'); b.type = 'button'; b.textContent = l; b.dataset.v = v; b.dataset.fk = `${fk}:${v}`;
       b.setAttribute('aria-pressed', String(S[key] === v));
+      if (key === 'tlScale' && v === 'share' && otherHidden && S[key] === v) {
+        const n = document.createElement('span'); n.className = 'tl-segnote'; n.textContent = `${otherHidden} hidden`;
+        b.append(' ', n); b.title = `${otherHidden} is hidden because the coloured ones are a small part; the key's Show it brings it back`;
+      }
       b.onclick = () => {
         if (S[key] === v) return;
         S[key] = v; store.set(key, v);
@@ -231,6 +249,12 @@ export function tlControls(id, { by = true } = {}) {
       b.onclick = () => openPicker(b, colorField());
       box.append(b);
     }
+  }
+  if (query) {
+    const q = document.createElement('button'); q.type = 'button'; q.className = 'btn sm quiet tl-query'; q.dataset.fk = `${id}:query`;
+    q.textContent = 'Open in Query'; q.title = 'Open these values on the Query page, to see them as lines, a table or a heatmap';
+    q.onclick = query;
+    box.append(q);
   }
   box.append(seg('Scale', 'tlScale', [['own', 'Own'], ['share', 'Share of all']], `${id}:scale`));
   return box;

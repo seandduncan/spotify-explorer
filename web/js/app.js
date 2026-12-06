@@ -59,7 +59,8 @@ const zones = (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : [DE
 for (const z of [S.tz, FALLBACK_TZ, 'UTC']) if (!zones.includes(z)) zones.unshift(z);
 $('tz').replaceChildren(...zones.map(z => el('option', { value: z }, z.replace(/_/g, ' '))));
 $('tz').value = S.tz;
-$('tz').onchange = () => { S.tz = $('tz').value; store.set('tz', S.tz); busy('Recomputing local times…'); setTimeout(() => { S.v = derive(S.ds, S.tz); refresh(); busy(); render({ announce: true, keepPanel: true }); }, 20); };
+// New local times: colours are worked out again (picks, kept per export, and hidden key items stay).
+$('tz').onchange = () => { S.tz = $('tz').value; store.set('tz', S.tz); busy('Recomputing local times…'); setTimeout(() => { S.v = derive(S.ds, S.tz); const hide = S.tlHide; assignColors(); S.tlHide = hide; refresh(); busy(); render({ announce: true, keepPanel: true }); }, 20); };
 
 // Table views render only when opened.
 document.addEventListener('toggle', (e) => { const d = e.target; if (d.matches?.('details.tbl') && d.open) fillTable(d); }, true);
