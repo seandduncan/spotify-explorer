@@ -123,20 +123,29 @@ function parsePicks(f, txt) {
 function changed(f) { cgen++; S.ckv = (S.ckv || 0) + 1; if (f === 'artist') S.colorOf = fieldColors('artist'); }
 // Set a field's picks (an array of [key, slot]); null goes back to automatic.
 export function setPicks(f, p) { if (p) picks.set(f, p); else picks.delete(f); savePicks(f); changed(f); }
-// Tick or untick one value. The first change starts from the colours on show, so nothing else changes colour, except
-// ticking a ninth value while all eight automatic colours are taken: that starts your own picks with just it.
-// A newly ticked value keeps the colour it has if that is free, else takes the first free one, so a few picks sit next
-// to each other in the palette's validated order.
+// Tick or untick one value. The first change starts from the colours on show, so nothing else changes colour. Ticking
+// a ninth value while all eight automatic colours are taken keeps the automatic eight and swaps out the smallest of
+// them (by time in scope, the one the automatic rule would drop first) for the new value; "Untick all" is there for
+// starting from none. A newly ticked value keeps the colour it has if that is free, else takes the first free one, so
+// a few picks sit next to each other in the palette's validated order (a swapped-in value takes the freed colour).
+// Returns { on: true (coloured), false (back to grey) or null (refused: eight picked already), out: the key that lost
+// its colour to make room, or null }.
 export function togglePick(f, k) {
-  let cur = picks.get(f);
-  if (!cur) { const auto = [...fieldColors(f)].sort((a, b) => a[1] - b[1]); cur = auto.length < 8 || auto.some(x => x[0] === k) ? auto : []; }
+  let cur = picks.get(f), out = null;
+  if (!cur) {
+    cur = [...fieldColors(f)].sort((a, b) => a[1] - b[1]);
+    if (cur.length >= 8 && !cur.some(x => x[0] === k)) {
+      const ranked = colouredKeys(f), drop = ranked.length ? ranked[ranked.length - 1] : cur[cur.length - 1][0];
+      cur = cur.filter(x => x[0] !== drop); out = drop;
+    }
+  }
   const i = cur.findIndex(x => x[0] === k);
-  if (i >= 0) { setPicks(f, cur.filter((_, j) => j !== i)); return false; }
-  if (cur.length >= 8) return null;
+  if (i >= 0) { setPicks(f, cur.filter((_, j) => j !== i)); return { on: false, out }; }
+  if (cur.length >= 8) return { on: null, out };
   const used = new Set(cur.map(x => x[1])), want = [fieldColors(f).get(k), 1, 2, 3, 4, 5, 6, 7, 8];
   const s = want.find(x => x && !used.has(x));
   setPicks(f, [...cur, [k, s]]);
-  return true;
+  return { on: true, out };
 }
 // For the URL: "field.key-slot.key-slot" (or "field.none") for the colour-by field's picks, or null when they are automatic.
 export function ckParam() { const f = colorField(), p = picks.get(f); return p ? `${f}.${picksText(p)}` : null; }
@@ -149,7 +158,8 @@ export function applyCk(txt) {
   if (!COLOR_FIELDS.some(x => x[0] === f && f !== 'none')) return;
   const p = parsePicks(f, txt.slice(i + 1)); if (!p) return;
   if (JSON.stringify(p) !== JSON.stringify(picks.get(f) || null)) { picks.set(f, p); savePicks(f); changed(f); }
-  if (f !== 'artist' && S.tlBy !== f) { S.tlBy = f; store.set('tlBy', f); }
+  // Colour by follows the link's field, so the URL keeps its colours (artist picks show with None or Artist).
+  if (S.tlBy !== f && !(f === 'artist' && S.tlBy === 'none')) { S.tlBy = f; store.set('tlBy', f); S.tlHide = new Set(); }
 }
 
 // A new export (or the first load): home colours from all of it, and the picks saved for this export.

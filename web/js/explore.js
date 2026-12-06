@@ -1,10 +1,10 @@
 // The Artists, Albums and Songs pages: a summary line, listening over the range, and a table of every one.
-import { S, act, totals, fromTo, isPlays, valOf, tipFor, pct, durUnit, unitFor, buckets, series, words, cap, shortDay, prevRange, cached, rangeName, plural, copyFilters, fmtChange, perDayChange, artistOf, colouredKeys, fieldColors, otherName, swatchFor, store } from './core.js';
+import { S, act, totals, fromTo, isPlays, valOf, tipFor, pct, durUnit, unitFor, buckets, series, words, cap, shortDay, prevRange, cached, rangeName, plural, copyFilters, fmtChange, perDayChange, artistOf, colouredKeys, fieldColors, otherName, swatchFor, store, getPicks } from './core.js';
 import { el, fmtInt, fmtDuration } from './charts.js';
 import { mask, groupBy, isoDay, ranked } from './data.js';
 import { grid } from './table.js';
 import { timeline, tlControls } from './timeline.js';
-import { syncPicker } from './colorpick.js';
+import { syncPicker, nouns } from './colorpick.js';
 import { rowsOf } from './detail.js';
 
 
@@ -71,20 +71,31 @@ export const explorePage = (dk) => {
       ? `${plural(keys.length, w[dk], w[`${dk}s`])} ${a === b ? 'on' : 'in'} ${rangeName(a, b).replace(/^All time$/, 'all your history')}. ${d.full ? d.full(top) : d.name(top)} leads with ${pct(valOf(g.ms[top], g.plays[top]) / (tot || 1))} of ${isPlays() ? 'plays' : 'listening'}.`
       : `No ${w[`${dk}s`]} in this selection.`;
     // timeline: all listening in grey (or split by artist or platform), the open or hovered row's part in colour
-    document.getElementById('etlhead').replaceChildren(tlControls(`e${dk}`));
-    syncPicker();
     const bk = buckets(...S.span), sr = series(S.idx, bk), u = unitFor(Math.max(...sr.ms));
     partOf = (k) => (k == null ? null : series(rowsOf(dk, k), bk).val);
     const sk = selKey(), bd = S.tlBy === 'none' ? null : bands(S.tlBy, bk, sr.val);
     // "Everyone else": drawn on the share scale unless the coloured values are under a quarter of listening, when
-    // the grey would swamp them; clicking it in the key overrides that either way.
-    let other = true, otherNote = null;
+    // the grey would swamp them; clicking it in the key, or "Show it" after the note, overrides that either way.
+    let other = true, otherNote = null, otherShow = false, autoHidden = null;
     if (bd) {
       const small = bd.share < 0.25, word = isPlays() ? 'plays' : 'listening';
       other = S.tlOther === 'show' || (S.tlOther === 'auto' && S.tlScale === 'share' && !small);
       if (bd.none) otherNote = 'none of the coloured ones are in this selection';
-      else if (!other && bd.hasRest) otherNote = S.tlOther === 'auto' && S.tlScale === 'share' ? `on their own scale: the coloured ones are ${pct(bd.share)} of ${word}` : 'on their own scale';
+      else if (!other && bd.hasRest && S.tlOther === 'auto' && S.tlScale === 'share') {
+        otherShow = true; if (sk == null) autoHidden = otherName(S.tlBy); // with a row open the bars show all listening
+        otherNote = `Coloured ${nouns(S.tlBy)[1]} are ${pct(bd.share)} of ${word}, so ${autoHidden} is hidden.`;
+      } else if (!other && bd.hasRest) otherNote = 'on their own scale';
     }
+    // "Open in Query": the colour-by field (or this page's own field with None), with the picked values, else the
+    // coloured automatic ones, as stacked bars without Everything else.
+    const toQuery = () => {
+      const f = S.tlBy === 'none' ? dk : S.tlBy, p = getPicks(f);
+      const k = p ? [...p].sort((x, y) => x[1] - y[1]).map(x => x[0]) : colouredKeys(f);
+      S.q = { m: isPlays() ? 'plays' : 'ms', g: f, n: 10, k: k.length ? k : null, o: false, t: 'auto', v: 'bars' };
+      act.go('query');
+    };
+    document.getElementById('etlhead').replaceChildren(tlControls(`e${dk}`, { query: toQuery, otherHidden: autoHidden }));
+    syncPicker();
     const onKey = (key, fk, on, name) => {
       if (key == null) { S.tlOther = on ? 'show' : 'hide'; store.set('tlOther', S.tlOther); } else if (on) S.tlHide.delete(key); else S.tlHide.add(key);
       S.ckv++; act.say(`${name} ${on ? 'shown' : 'hidden'} in the bars.`);
@@ -93,7 +104,7 @@ export const explorePage = (dk) => {
     const fmtV = (x) => (isPlays() ? `${fmtInt(x)} ${x === 1 ? 'play' : 'plays'}` : fmtDuration(x));
     tl = timeline(document.getElementById('etl'), {
       list: bk.list, g: bk.g, total: sr.val, part: partOf(sk), slot: partSlot(sk), partName: sk == null ? null : d.name(sk),
-      scale: S.tlScale, stack: bd?.bands || null, other, otherNote, onKey, label: `Listening by ${bk.g}`, bounds: S.span,
+      scale: S.tlScale, stack: bd?.bands || null, other, otherNote, otherShow, onKey, label: `Listening by ${bk.g}`, bounds: S.span,
       fmt: (x) => (isPlays() ? `${fmtInt(x)} plays` : u.fmt(x / u.div)),
       tipLines: (i) => {
         const o = tl?.o, extra = [];

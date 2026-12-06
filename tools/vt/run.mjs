@@ -699,7 +699,7 @@ async function colourSuite() {
     const ba = await p.evaluate(() => { const h = document.getElementById('etl'), L = window.__LHE; return { bands: [...h.querySelectorAll('.tl-band')].map(g => g.getAttribute('class')), key: h.querySelector('.tl-key')?.textContent || '', top: L.S.v.dims.artist.name([...L.S.colorOf].sort((a, b) => a[1] - b[1])[0][0]), stored: localStorage.getItem('tlBy') }; });
     // (round 3) on Share of all, the grey "Everyone else" is left out when the coloured eight are under a quarter of
     // listening, as they are in the fixture; the key still names it and says why
-    check(`${T}.colour-by-artist`, ba.bands.length === 8 && !ba.bands.some(b => b.includes('c9')) && ba.key.includes(ba.top.slice(0, 10)) && ba.key.includes('Everyone else') && /own scale: the coloured ones are \d+% of listening/.test(ba.key) && ba.stored === 'artist', JSON.stringify(ba));
+    check(`${T}.colour-by-artist`, ba.bands.length === 8 && !ba.bands.some(b => b.includes('c9')) && ba.key.includes(ba.top.slice(0, 10)) && ba.key.includes('Everyone else') && /Coloured artists are [\d.]+% of listening, so Everyone else is hidden\./.test(ba.key) && ba.stored === 'artist', JSON.stringify(ba));
     await p.click('#etlhead button[data-v=own]'); await settle(p);
     const bo = await p.evaluate(() => document.querySelectorAll('#etl .tl-band').length);
     check(`${T}.colour-by-artist-own-scale`, bo === 8, String(bo));
@@ -778,18 +778,41 @@ async function colourPickSuite() {
   await p.click('#etlhead .tl-pick'); await p.waitForSelector('#cpop:not(.hide)');
   const op = await p.evaluate(() => ({ focus: document.activeElement?.classList.contains('cp-find'), exp: document.querySelector('#etlhead .tl-pick').getAttribute('aria-expanded'), rows: document.querySelectorAll('#cpop .cp-row').length, ticked: document.querySelectorAll('#cpop .cp-row input:checked').length, reset: document.querySelector('#cpop .cp-reset').disabled }));
   check('colourpick.picker-opens', op.focus && op.exp === 'true' && op.rows > 8 && op.ticked === auto.length && op.reset, JSON.stringify(op));
+  // (fix 2) it opens under the timeline, not over it: the bars stay in view
+  const plc = () => p.evaluate(() => { const t = document.getElementById('etl').getBoundingClientRect(), c = document.getElementById('cpop').getBoundingClientRect(); return { tlTop: Math.round(t.top), tlBottom: Math.round(t.bottom), popTop: Math.round(c.top), popBottom: Math.round(c.bottom), ih: innerHeight }; });
+  const pl1 = await plc();
+  check('colourpick.picker-below-timeline', pl1.popTop >= pl1.tlBottom && pl1.tlTop >= 0 && pl1.tlBottom <= pl1.ih, JSON.stringify(pl1));
   await p.screenshot({ path: join(SHOTS, 'cp-picker-1440.png') });
+  await p.screenshot({ path: join(SHOTS, 'cf-picker-1440.png') });
+  // (fix 1) Tab at the edges: Shift+Tab from the search box closes it and goes back to the button; Tab from Done
+  // closes it and goes on to the next control (Open in Query)
+  await p.keyboard.press('Shift+Tab');
+  const st = await p.evaluate(() => ({ hidden: document.getElementById('cpop').classList.contains('hide'), fk: document.activeElement?.dataset?.fk, exp: document.querySelector('#etlhead .tl-pick').getAttribute('aria-expanded') }));
+  await p.keyboard.press('Enter'); await p.waitForSelector('#cpop:not(.hide)');
+  await p.focus('#cpop .cp-done'); await p.keyboard.press('Tab');
+  const tb = await p.evaluate(() => ({ hidden: document.getElementById('cpop').classList.contains('hide'), fk: document.activeElement?.dataset?.fk, tag: document.activeElement?.tagName }));
+  check('colourpick.tab-edges', st.hidden && st.fk === 'esong:pick' && st.exp === 'false' && tb.hidden && tb.fk === 'esong:query', JSON.stringify({ st, tb }));
+  await p.click('#etlhead .tl-pick'); await p.waitForSelector('#cpop:not(.hide)');
   // keyboard: search for the 12th artist, arrow into the list, Space ticks it
+  const smallest = await p.evaluate(async () => (await import('/js/core.js')).colouredKeys('artist').at(-1));
   const want = await p.evaluate(() => [...document.querySelectorAll('#cpop .cp-row')].slice(10, 13).map(r => ({ k: +r.querySelector('input').dataset.k, name: r.querySelector('.cp-n1').textContent })));
   await p.keyboard.type(want[1].name.slice(0, 12)); await p.waitForTimeout(250);
   await p.keyboard.press('ArrowDown');
   const onRow = await p.evaluate(() => +document.activeElement?.dataset?.k);
   await p.keyboard.press('Space'); await settle(p);
-  const k1 = await p.evaluate((k) => ({ picked: window.__LHE.S.colorOf.has(k), n: window.__LHE.S.colorOf.size, live: document.getElementById('announce').textContent, focus: +document.activeElement?.dataset?.k }), want[1].k);
-  check('colourpick.keyboard-tick', onRow === want[1].k && k1.picked && k1.n === 1 && /coloured/.test(k1.live) && k1.focus === want[1].k, JSON.stringify({ onRow, ...k1 }));
-  // then two more by clicking
+  const k1 = await p.evaluate((k) => ({ picked: window.__LHE.S.colorOf.get(k), c: [...window.__LHE.S.colorOf], live: document.getElementById('announce').textContent, focus: +document.activeElement?.dataset?.k }), want[1].k);
+  // (fix 5, changed from round 3, where a ninth tick left just that one) the automatic eight stay; the smallest of
+  // them (the 8th by time) gives up its colour to the new one, and the announcement names it
+  const lost = auto.filter(([a]) => !k1.c.some(x => x[0] === a));
+  const lostName = lost.length === 1 ? await p.evaluate((k) => window.__LHE.S.v.dims.artist.name(k), lost[0][0]) : '';
+  check('colourpick.keyboard-tick', onRow === want[1].k && k1.picked && k1.focus === want[1].k && /coloured/.test(k1.live), JSON.stringify({ onRow, ...k1 }));
+  check('colourpick.ninth-swaps-smallest', k1.c.length === 8 && lost.length === 1 && lost[0][0] === smallest && k1.picked === lost[0][1] && k1.live.includes(`in place of ${lostName}`) && /8 of 8 picked/.test(k1.live), JSON.stringify({ lost, live: k1.live }));
+  // "Untick all" starts from none, for picking just a few
+  await p.click('#cpop .cp-none'); await settle(p);
+  const un = await p.evaluate(() => ({ n: window.__LHE.S.colorOf.size, ticked: document.querySelectorAll('#cpop .cp-row input:checked').length }));
+  check('colourpick.untick-all', un.n === 0 && un.ticked === 0, JSON.stringify(un));
   await p.fill('#cpop .cp-find', ''); await p.waitForTimeout(250);
-  for (const x of [want[0], want[2]]) { await p.click(`#cpop .cp-row input[data-k="${x.k}"]`); await settle(p); }
+  for (const x of [want[1], want[0], want[2]]) { await p.click(`#cpop .cp-row input[data-k="${x.k}"]`); await settle(p); }
   const picked = await p.evaluate(() => [...window.__LHE.S.colorOf]);
   check('colourpick.picked-three', picked.length === 3 && new Set(picked.map(x => x[1])).size === 3 && want.every(w => picked.some(x => x[0] === w.k)), JSON.stringify(picked));
   // Escape closes and puts focus back on the button
@@ -808,9 +831,27 @@ async function colourPickSuite() {
   // the URL carries them
   const hash = await p.evaluate(() => location.hash);
   check('colourpick.url', /[?&]ck=artist\.\d+-\d/.test(hash) && /[?&]d=/.test(hash), hash);
+  // (fix 6) hovering a row whose artist isn't coloured draws its part in the series orange, not a grey
+  const unk = await p.evaluate((picked) => { const m = new Map(picked), tc = window.__LHE.S.ds.trackCols; return [...document.querySelectorAll('#etable tbody tr[data-k]')].findIndex(tr => !m.has(tc.songArtist[+tr.dataset.k])); }, picked);
+  await p.locator('#etable tbody tr[data-k]').nth(unk).hover(); await p.waitForTimeout(200);
+  const hv = await p.evaluate(() => {
+    const h = document.getElementById('etl'), g = h.querySelector('.tl-part'), path = g?.querySelector('path'), cs = getComputedStyle(document.documentElement);
+    const rgb = (v) => { const d = document.createElement('i'); d.style.color = v; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
+    return { cls: g?.getAttribute('class'), fill: path ? getComputedStyle(path).fill : null, series: rgb(cs.getPropertyValue('--series')), tot: rgb(cs.getPropertyValue('--tl-total')), other: rgb(cs.getPropertyValue('--other')), sw: getComputedStyle(h.querySelector('.tl-key .sw')).backgroundColor };
+  });
+  check('colourpick.hover-uncoloured-distinct', hv.cls === 'tl-part' && hv.fill === hv.series && hv.fill !== hv.tot && hv.fill !== hv.other && hv.sw === hv.series, JSON.stringify(hv));
+  await p.screenshot({ path: join(SHOTS, 'cf-hover-uncoloured-1440.png') });
   // "Everyone else" from the key: three small artists are far under a quarter, so it starts hidden
   const ot = t1.key.find(x => x[0] === 'Everyone else');
   await p.mouse.move(5, 5); await p.waitForTimeout(150);
+  // (fix 4) the note says why and offers to show it; the Share button says the rest is hidden
+  const nt = await p.evaluate(() => ({ note: document.querySelector('#etl .tl-ki.note')?.textContent || '', show: !!document.querySelector('#etl .tl-kshow'), share: document.querySelector('#etlhead button[data-v=share]')?.textContent || '' }));
+  check('colourpick.auto-hidden-note', /^Coloured artists are [\d.]+% of listening, so Everyone else is hidden\.$/.test(nt.note) && nt.show && /Share of all\s+Everyone else hidden/.test(nt.share), JSON.stringify(nt));
+  await p.screenshot({ path: join(SHOTS, 'cf-auto-hidden-1440.png') });
+  await p.click('#etl .tl-kshow'); await settle(p);
+  const sho = await p.evaluate(() => ({ c9: !!document.querySelector('#etl .tl-band.c9'), fk: document.activeElement?.dataset?.fk, pressed: document.querySelector('#etl [data-fk="etl:key:other"]')?.getAttribute('aria-pressed'), note: !!document.querySelector('#etl .tl-kshow'), share: document.querySelector('#etlhead button[data-v=share]')?.textContent }));
+  check('colourpick.show-it', sho.c9 && sho.fk === 'etl:key:other' && sho.pressed === 'true' && !sho.note && sho.share === 'Share of all', JSON.stringify(sho));
+  await p.click('#etl .tl-kb[data-fk="etl:key:other"]'); await settle(p);
   await p.click('#etl .tl-kb[data-fk="etl:key:other"]'); await settle(p);
   const t2 = await tl();
   const fo = await p.evaluate(() => document.activeElement?.dataset?.fk);
@@ -840,11 +881,13 @@ async function colourPickSuite() {
   check('colourpick.survive-reload', JSON.stringify(re) === JSON.stringify(picked), JSON.stringify(re));
   // the link opens the same picks in another browser
   const link = await p.evaluate(() => location.hash);
-  const q = await page({ w: 1440 });
+  const q = await page({ w: 1440, storage: { tlBy: 'platform' } }); // (fix 7) local Colour by is another field
   await q.goto(`${BASE}/?test${link}`); await q.waitForSelector('#welcome:not(.hide)'); await q.setChecked('#remember', false); await q.setInputFiles('#file', FIX);
   await q.waitForFunction(() => window.__LHE?.S.idx && !window.__LHE.S.pending, null, { timeout: 60000 }); await settle(q);
   const qq = await q.evaluate(() => [...window.__LHE.S.colorOf]);
   check('colourpick.link-applies', JSON.stringify(qq) === JSON.stringify(picked), JSON.stringify(qq));
+  const qb = await q.evaluate(() => ({ by: window.__LHE.S.tlBy, sel: document.querySelector('#etlhead select.tl-by')?.value, hash: location.hash }));
+  check('colourpick.link-switches-colour-by', qb.by === 'artist' && qb.sel === 'artist' && /[?&]ck=artist\.\d+-\d/.test(qb.hash), JSON.stringify(qb));
   check('colourpick.no-errors-link', !q.errors.length, q.errors.slice(0, 3).join(' | '));
   await q.ctx.close();
   // Reset to automatic restores the automatic colours
@@ -862,6 +905,24 @@ async function colourPickSuite() {
   const pl = await p.evaluate(async (k) => { const c = await import('/js/core.js'); return { slot: c.colorSlot('platform', k), others: [0, 1, 2, 3, 4, 5].filter(x => x !== k).map(x => c.colorSlot('platform', x)), sw: document.querySelectorAll('#etable tbody tr .sw').length, bands: [...document.querySelectorAll('#etl .tl-band')].length }; }, pk);
   check('colourpick.platform-pick', pl.slot > 0 && pl.others.every(x => x === 0) && pl.sw === 0 && pl.bands >= 1, JSON.stringify(pl));
   await p.keyboard.press('Escape');
+  // (fix 8) a time zone change works the colours out again and keeps the picks
+  await p.evaluate((z) => { const t = document.getElementById('tz'); t.value = z; t.dispatchEvent(new Event('change')); }, 'Asia/Tokyo'); await p.waitForTimeout(150); await settle(p);
+  const tz = await p.evaluate(async (k) => { const c = await import('/js/core.js'); return { slot: c.colorSlot('platform', k), picks: c.getPicks('platform'), art: window.__LHE.S.colorOf.size }; }, pk);
+  check('colourpick.tz-keeps-picks', tz.slot === pl.slot && tz.picks?.length === 1 && tz.art === 8, JSON.stringify(tz));
+  await p.evaluate((z) => { const t = document.getElementById('tz'); t.value = z; t.dispatchEvent(new Event('change')); }, 'America/Los_Angeles'); await p.waitForTimeout(150); await settle(p);
+  // (fix 3) Open in Query: the colour-by field with its picked values, as stacked bars without Everything else
+  await p.click('#etlhead .tl-query'); await settle(p);
+  const oq = await p.evaluate(() => ({ page: window.__LHE.S.route.page, q: window.__LHE.S.q, hash: location.hash }));
+  check('colourpick.open-in-query', oq.page === 'query' && oq.q.g === 'platform' && JSON.stringify(oq.q.k) === JSON.stringify([pk]) && oq.q.v === 'bars' && oq.q.o === false, JSON.stringify(oq));
+  // with Colour by None on Albums: the page's own field, its coloured (automatic) albums
+  await go('albums'); await by('none');
+  await p.click('#etlhead .tl-query'); await settle(p);
+  const oq2 = await p.evaluate(async () => { const c = await import('/js/core.js'); return { page: window.__LHE.S.route.page, q: window.__LHE.S.q, auto: c.colouredKeys('album') }; });
+  check('colourpick.open-in-query-none', oq2.page === 'query' && oq2.q.g === 'album' && oq2.q.k?.length === 8 && JSON.stringify(oq2.q.k) === JSON.stringify(oq2.auto), JSON.stringify(oq2.q));
+  const oq3 = await p.evaluate(() => document.querySelectorAll('.tl-query').length);
+  await go('overview');
+  const oq4 = await p.evaluate(() => document.querySelectorAll('.tl-query').length);
+  check('colourpick.open-in-query-explorer-only', oq3 === 0 && oq4 === 0, JSON.stringify({ oq3, oq4 }));
   check('colourpick.no-errors', !p.errors.length, p.errors.slice(0, 3).join(' | '));
   await p.ctx.close();
 
@@ -872,6 +933,10 @@ async function colourPickSuite() {
     await m.evaluate(() => { localStorage.setItem('tlScale', 'share'); window.__LHE.S.tlScale = 'share'; window.__LHE.go('songs'); }); await settle(m);
     await m.selectOption('#etlhead select.tl-by', 'artist'); await settle(m);
     await m.click('#etlhead .tl-pick'); await m.waitForSelector('#cpop:not(.hide)');
+    const pl2 = await m.evaluate(() => { const t = document.getElementById('etl').getBoundingClientRect(), c = document.getElementById('cpop').getBoundingClientRect(), top = Math.max(...[...document.querySelectorAll('#side, #top')].map(x => { const r = x.getBoundingClientRect(); return /sticky|fixed/.test(getComputedStyle(x).position) && r.height < innerHeight / 2 && r.top <= 1 ? r.bottom : 0; })); return { tlTop: Math.round(t.top), tlBottom: Math.round(t.bottom), popTop: Math.round(c.top), popBottom: Math.round(c.bottom), bar: Math.round(top), ih: innerHeight }; });
+    check(`colourpick.${w}-sheet-below-timeline`, pl2.popBottom >= pl2.ih - 1 && pl2.popTop >= pl2.tlBottom && pl2.tlTop >= pl2.bar - 1, JSON.stringify(pl2));
+    if (w === 390) await m.screenshot({ path: join(SHOTS, 'cf-picker-390.png') });
+    await m.click('#cpop .cp-none'); await settle(m);
     const want2 = await m.evaluate(() => [...document.querySelectorAll('#cpop .cp-row input')].slice(9, 12).map(x => x.dataset.k));
     for (const k of want2) { await m.click(`#cpop .cp-row input[data-k="${k}"]`); await settle(m); }
     const fit = await m.evaluate(() => { const r = document.getElementById('cpop').getBoundingClientRect(); return { sw: document.documentElement.scrollWidth, iw: innerWidth, l: Math.round(r.left), r: Math.round(r.right), n: window.__LHE.S.colorOf.size }; });
@@ -881,7 +946,16 @@ async function colourPickSuite() {
     await m.locator('#etl').scrollIntoViewIfNeeded();
     const fit2 = await m.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth, head: Math.round(document.getElementById('etlhead').getBoundingClientRect().right) }));
     check(`colourpick.${w}-no-overflow`, fit2.sw <= fit2.iw && fit2.head <= fit2.iw, JSON.stringify(fit2));
-    if (w === 390) await m.screenshot({ path: join(SHOTS, 'cp-songs-picked-390.png') });
+    if (w === 390) {
+      await m.screenshot({ path: join(SHOTS, 'cp-songs-picked-390.png') });
+      await m.screenshot({ path: join(SHOTS, 'cf-auto-hidden-390.png') });
+      // a row whose artist isn't coloured, highlighted: the series orange
+      await m.evaluate(() => { const L = window.__LHE, tc = L.S.ds.trackCols, tr = [...document.querySelectorAll('#etable tbody tr[data-k]')].find(t => !L.S.colorOf.has(tc.songArtist[+t.dataset.k])); tr.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); });
+      await m.waitForTimeout(200);
+      const hv = await m.evaluate(() => document.querySelector('#etl .tl-part')?.getAttribute('class'));
+      check('colourpick.390-hover-uncoloured', hv === 'tl-part', String(hv));
+      await m.screenshot({ path: join(SHOTS, 'cf-hover-uncoloured-390.png') });
+    }
     check(`colourpick.${w}-no-errors`, !m.errors.length, m.errors.slice(0, 3).join(' | '));
     await m.ctx.close();
   }
