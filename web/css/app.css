@@ -609,13 +609,24 @@ body[data-page="query"] #metric { display: none; } /* the query picks its own me
 .qviz button:disabled { color: var(--ink-3); cursor: not-allowed; text-decoration: line-through; text-decoration-color: var(--line); }
 .qviz button:disabled:hover { background: transparent; }
 .qchart { height: 360px; }
+.qfoot { margin: 4px 0 0; }
+#qNone .empty-state { margin: 8px 0; }
 .tt-k.cs, .sw.cs { background: var(--series); }
+.tt-k.cn, .sw.cn { background: var(--bar); } /* a drawn value without a colour of its own */
+/* phones: the query folds into one sentence with "Edit query" (query.js sentence()) */
+.qsum { display: none; align-items: center; gap: 8px; }
+.qsumt { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 13px; color: var(--ink); }
 @media (max-width: 600px) {
   .qb { padding: 8px; }
+  .qsum { display: flex; }
+  .qb:not(.open) > .qrow, .qb:not(.open) > .qpresets { display: none; }
   .qseg { flex: 1 1 100%; }
   .qsel { flex: 1 1 auto; }
   .qchart { height: 300px; }
-  .qviz { flex-wrap: wrap; overflow: visible; }
+  /* the chart chooser stays one row and scrolls sideways rather than wrapping one button onto its own line */
+  .qhead { flex-wrap: wrap; }
+  .qviz { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: thin; }
+  .qviz button { flex: none; }
   .qhead h2 { font-size: 15px; }
 }
 @media (pointer: coarse) { :root .qsel, :root .qtok, :root .qsearch, :root .qval .btn.quiet, :root .qpre .btn.quiet { min-height: 44px; } :root .qval { min-height: 48px; } }

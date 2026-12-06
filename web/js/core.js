@@ -272,9 +272,16 @@ export function series(idx, bk, keep) {
   }
   return { ms, pl, val: plays ? pl : ms };
 }
-// Category-axis labels: years on January when the axis is monthly, months on the 1st when it is daily or weekly.
+// Category-axis labels: years on January when the axis is monthly, months on the 1st when it is daily or weekly
+// (January shows its year). Daily or weekly axes longer than about 13 months label only January, April, July and
+// October, and past three years only January, so every year is named and labels don't crowd into unnamed months.
 export function timeLabels(list, g) {
-  const show = list.map((x) => { const c = civil(x.a); return g === 'month' ? c.m === 1 : g === 'week' ? c.d <= 7 : g === 'year' ? true : c.d === 1; });
+  const days = list.length ? list[list.length - 1].b - list[0].a : 0;
+  const every = g === 'day' || g === 'week' ? (days > 3 * 366 ? 12 : days > 400 ? 3 : 1) : 1;
+  const show = list.map((x) => {
+    const c = civil(x.a), first = g === 'week' ? c.d <= 7 : c.d === 1;
+    return g === 'month' ? c.m === 1 : g === 'year' ? true : first && (c.m - 1) % every === 0;
+  });
   if (show.filter(Boolean).length < 2) return { interval: 'auto', formatter: (s) => s.replace('Week of ', '') };
   return {
     interval: (i) => show[i],

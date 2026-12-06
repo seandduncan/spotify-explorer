@@ -10,7 +10,7 @@ import { explorePage } from './explore.js';
 import { yearsPage } from './years.js';
 import { habitsPage } from './habits.js';
 import { insightsPage } from './insights.js';
-import { queryPage, qParams, qRead } from './query.js';
+import { queryPage, qParams, qRead, qReset } from './query.js';
 import { playsPage } from './plays.js';
 import { wrappedPage } from './wrappedpage.js';
 import { renderDetail } from './detail.js';
@@ -218,6 +218,7 @@ function start(ds, fresh = false) {
   setTimeout(() => {
     S.v = derive(ds, S.tz);
     assignColors();
+    qReset(); // a new export: the last one's query (chosen ids, panels, sort) means nothing here
     readHash(); refresh();
     document.body.classList.add('loaded');
     $('wmain').classList.add('hide'); $('app').classList.remove('hide');

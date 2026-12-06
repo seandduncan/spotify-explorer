@@ -936,9 +936,21 @@ async function querySuite() {
   }
   // stacked bars: a legend, ≤ 9 series (8 colours + Everything else in grey), colours from the palette, never a 9th hue
   await p.click('#qViz button[data-v=bars]'); await settle(p);
+  // default: Top 8 (nothing "left out" said for the default), stacked bars
+  const d0 = await p.evaluate(() => ({ n: document.getElementById('qN').value, hint: document.getElementById('qHint').textContent, series: window.__LHE.option('qChart').series.length }));
+  check('query.default-top-8', d0.n === '8' && !/left out/.test(d0.hint) && d0.series === 8, JSON.stringify(d0));
+  await p.screenshot({ path: join(SHOTS, 'qf-default-1440.png'), fullPage: true });
+  // Everything else when the top eight are a small part of listening: left out, said so, one click shows it
   await p.check('#qO'); await settle(p);
+  const sm = await p.evaluate(async () => { const m = await import('/js/query.js'), r = m._query.compute(); return { share: r.drawnShare, left: m.queryPage.last.otherLeftOut, n: m.queryPage.last.series.length, btn: !!document.querySelector('#qHint [data-fk=qOShow]'), hint: document.getElementById('qHint').textContent }; });
+  check('query.other-small-left-out', sm.share < 0.25 ? sm.left && sm.n === 8 && sm.btn && /Everyone else is left out/.test(sm.hint) : 'skip', JSON.stringify(sm));
+  await p.screenshot({ path: join(SHOTS, 'qf-other-ticked-1440.png'), fullPage: true });
+  await p.click('#qHint [data-fk=qOShow]'); await settle(p);
   const leg = await p.evaluate(async () => { const o = window.__LHE.option('qChart'); const m = await import('/js/query.js'); const pal = Array.from({ length: 8 }, (_, i) => getComputedStyle(document.documentElement).getPropertyValue(`--cat-${i + 1}`).trim()); const cols = o.series.map(s => s.itemStyle.color); return { legend: o.legend?.[0]?.data?.length || 0, n: o.series.length, last: m.queryPage.last.series.at(-1)?.name, coloured: cols.filter(c => pal.includes(c)).length, distinct: new Set(cols).size, slots: m.queryPage.last.series.map(s => s.slot) }; });
-  check('query.legend-and-colours', /qo=1/.test(await p.evaluate(() => location.hash)) && leg.legend === leg.n && leg.n === 9 && leg.last === 'Everything else' && leg.coloured === 8 && leg.distinct === 9 && new Set(leg.slots.slice(0, 8)).size === 8, JSON.stringify(leg));
+  check('query.legend-and-colours', /qo=2/.test(await p.evaluate(() => location.hash)) && leg.legend === leg.n && leg.n === 9 && leg.last === 'Everyone else' && leg.coloured === 8 && leg.distinct === 9 && new Set(leg.slots.slice(0, 8)).size === 8, JSON.stringify(leg));
+  // the legend wraps (plain, never a scroller) and the plot starts below it
+  const lg = await p.evaluate(() => { const o = window.__LHE.option('qChart'); return { type: o.legend[0].type, top: o.grid[0].top }; });
+  check('query.legend-wraps', lg.type === 'plain' && lg.top >= 30, JSON.stringify(lg));
   // an artist's colour in the query is its colour elsewhere in the app
   const same = await p.evaluate(async () => { const m = await import('/js/query.js'), S = window.__LHE.S; return m.queryPage.last.series.filter(s => S.colorOf.has(s.key)).every(s => S.colorOf.get(s.key) === s.slot); });
   check('query.colour-follows-artist', same);
@@ -975,10 +987,10 @@ async function querySuite() {
   const drop = c1.q.k[1];
   await p.click(`#qPanel input[data-fk="qk:${drop}"]`); await settle(p);
   const c2 = await qstate(p);
-  check('query.chosen-values', c1.q.k.length === 5 && /qk=/.test(c2.hash) && c2.q.k.length === 4 && !c2.last.series.some(s => s.key === drop) && c2.last.series.length === 5 && c2.last.series.at(-1).name === 'Everything else' && await p.evaluate(() => document.activeElement?.dataset?.fk?.startsWith('qk:')), JSON.stringify({ k: c2.q.k, n: c2.last.series.length }));
+  check('query.chosen-values', c1.q.k.length === 5 && /qk=/.test(c2.hash) && c2.q.k.length === 4 && !c2.last.series.some(s => s.key === drop) && c2.last.series.length === 5 && c2.last.series.at(-1).name === 'Everyone else' && await p.evaluate(() => document.activeElement?.dataset?.fk?.startsWith('qk:')), JSON.stringify({ k: c2.q.k, n: c2.last.series.length }));
   await p.uncheck('#qO'); await settle(p);
   const c3 = await qstate(p);
-  check('query.everything-else-off', c3.last.series.length === 4 && !c3.last.series.some(s => s.name === 'Everything else') && !/qo=/.test(c3.hash), c3.hash);
+  check('query.everything-else-off', c3.last.series.length === 4 && !c3.last.series.some(s => s.name === 'Everyone else') && !/qo=/.test(c3.hash), c3.hash);
   // add a filter from the query row: it is the app's filter (chips, facets and the token all agree), and can be removed
   await p.click('#qAdd'); await settle(p);
   await p.selectOption('#qFF', 'platform');
@@ -1032,10 +1044,11 @@ async function querySuite() {
     const res = {};
     for (const v of ['bars', 'top', 'table', 'heat']) {
       await n.click(`#qViz button[data-v=${v}]`); await settle(n);
-      if (v === 'bars') { await n.selectOption('#qN', 'pick'); await settle(n); }
+      if (v === 'bars') { if (!(await n.isVisible('#qN'))) await n.click('#qEdit'); await n.selectOption('#qN', 'pick'); await settle(n); }
       res[v] = await n.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
       if (w === 390) await n.screenshot({ path: join(SHOTS, `q-${v}-390.png`), fullPage: true });
     }
+    if (!(await n.isVisible('#qAdd'))) await n.click('#qEdit');
     await n.click('#qAdd'); await settle(n);
     res.panel = await n.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
     const r = await n.evaluate(MEASURE, { touch: true, w });
@@ -1044,6 +1057,126 @@ async function querySuite() {
     check(`query.text-12px.${w}`, r.tiny.length === 0, r.tiny.slice(0, 3).join('; '));
     check(`query.layout-errors.${w}`, n.errors.length === 0, n.errors.slice(0, 2).join(' | '));
     await n.ctx.close();
+  }
+  // phones: the query folds into a sentence, the chart is on screen, the chart chooser is one sideways row
+  {
+    const n = await page({ w: 390, h: 844, touch: true });
+    await load(n);
+    await n.evaluate(() => window.__LHE.go('query')); await settle(n);
+    const ph = await n.evaluate(() => { const vis = (e) => !!e && e.getClientRects().length > 0, bs = [...document.querySelectorAll('#qViz button')], v = document.getElementById('qViz');
+      return { sum: vis(document.getElementById('qSum')), row: vis(document.getElementById('qRow')), chartTop: Math.round(document.getElementById('qChart').getBoundingClientRect().top + scrollY), tops: new Set(bs.map(b => b.offsetTop)).size, scrolls: v.scrollWidth > v.clientWidth, text: document.getElementById('qSumT').textContent }; });
+    check('query.phone-collapsed', ph.sum && !ph.row && ph.chartTop < 600, JSON.stringify(ph));
+    check('query.phone-chooser-one-row', ph.tops === 1 && ph.scrolls, JSON.stringify(ph));
+    await n.screenshot({ path: join(SHOTS, 'qf-phone-390.png'), fullPage: true });
+    await n.click('#qEdit'); await settle(n);
+    const ph2 = await n.evaluate(() => ({ row: document.getElementById('qRow').getClientRects().length > 0, exp: document.getElementById('qEdit').getAttribute('aria-expanded'), focus: document.activeElement?.id }));
+    check('query.phone-edit-opens', ph2.row && ph2.exp === 'true' && ph2.focus === 'qM', JSON.stringify(ph2));
+    await n.screenshot({ path: join(SHOTS, 'qf-phone-edit-390.png'), fullPage: true });
+    await n.click('#qEdit'); await settle(n);
+    await n.evaluate(() => { window.__LHE.S.q = { ...window.__LHE.S.q, k: [] }; window.__LHE.schedule(); }); await settle(n);
+    await n.screenshot({ path: join(SHOTS, 'qf-empty-390.png'), fullPage: true });
+    await n.click('#qNone [data-fk=qNonePick]'); await settle(n);
+    check('query.phone-choose-opens-row', await n.evaluate(() => document.getElementById('qRow').getClientRects().length > 0 && !document.getElementById('qPanel').classList.contains('hide')));
+    await n.evaluate(() => { window.__LHE.S.q = { m: 'skiprate', g: 'hour', n: 50, k: null, o: false, t: 'year', v: 'heat' }; window.__LHE.schedule(); }); await settle(n);
+    await n.screenshot({ path: join(SHOTS, 'qf-heat-390.png'), fullPage: true });
+    check('query.phone-errors', n.errors.length === 0, n.errors.slice(0, 2).join(' | '));
+    await n.ctx.close();
+  }
+  // regressions from the review
+  {
+    const f = await page();
+    await load(f, BIG);
+    await f.evaluate(() => window.__LHE.go('query')); await settle(f);
+    const Lq = (fn, arg) => f.evaluate(fn, arg);
+    const setQ = async (q) => { await Lq((q) => { window.__LHE.S.q = q; window.__LHE.schedule(); }, q); await settle(f); };
+    const last = () => Lq(async () => (await import('/js/query.js')).queryPage.last);
+    // 2: an ordered field draws its biggest eight values, in their own order
+    await setQ({ m: 'ms', g: 'hour', n: 50, k: null, o: false, t: 'year', v: 'bars' });
+    const o2 = await Lq(async () => { const m = await import('/js/query.js'), r = m._query.compute(); return { want: r.ranked.slice(0, 8).sort((a, b) => a - b), got: m.queryPage.last.series.map(s => s.key) }; });
+    check('query.ordered-top-by-rank', JSON.stringify(o2.want) === JSON.stringify(o2.got), JSON.stringify(o2));
+    // 5: colours follow the value: a series' colour is its own colour elsewhere, or one nobody in the field holds
+    const inv = [];
+    for (const g of ['artist', 'album', 'song', 'platform', 'hour', 'country']) {
+      await setQ({ m: 'ms', g, n: 8, k: null, o: false, t: 'auto', v: 'bars' });
+      inv.push(await Lq(async (g) => {
+        const core = await import('/js/core.js'), m = await import('/js/query.js'), S = window.__LHE.S;
+        const pf = (g === 'album' || g === 'song') && S.tlBy !== g ? 'artist' : g, held = new Set(core.fieldColors(pf).values());
+        const bad = m.queryPage.last.series.filter(s => s.slot > 0 && core.colorSlot(g, s.key) !== s.slot && held.has(s.slot));
+        const slots = m.queryPage.last.series.map(s => s.slot).filter(Boolean);
+        return { g, bad: bad.length, dup: slots.length - new Set(slots).size };
+      }, g));
+    }
+    check('query.colour-not-borrowed', inv.every(x => !x.bad && !x.dup), JSON.stringify(inv));
+    // 3 + 5: picking colours redraws the query (memo follows the picks); with picks, unpicked values are uncoloured
+    await setQ({ m: 'ms', g: 'platform', n: 8, k: null, o: false, t: 'auto', v: 'bars' });
+    const pk = await Lq(async () => {
+      const core = await import('/js/core.js'), m = await import('/js/query.js'), L = window.__LHE;
+      const keys = m.queryPage.last.series.map(s => s.key), k = keys[1];
+      core.setPicks('platform', [[k, 6]]); L.render();
+      const a = m.queryPage.last.series.map(s => [s.key, s.slot]);
+      core.setPicks('platform', null); L.render();
+      const b = m.queryPage.last.series.map(s => [s.key, s.slot]);
+      return { k, a, b, q: L.S.q.k };
+    });
+    check('query.picks-redraw', pk.a.find(x => x[0] === pk.k)?.[1] === 6 && pk.a.filter(x => x[0] !== pk.k).every(x => x[1] === 0) && pk.b.some(x => x[0] !== pk.k && x[1] > 0), JSON.stringify(pk));
+    // 6: opening the query on a field with picks shows the picked values
+    const pk6 = await Lq(async () => { const core = await import('/js/core.js'), L = window.__LHE, d = L.S.v.dims.platform; core.setPicks('platform', [[1, 3], [0, 5]]); L.S.tlBy = 'platform'; return d.size; });
+    await f.evaluate(() => { location.hash = '#/query?qg=platform&qv=bars'; }); await settle(f);
+    const s6 = await Lq(() => ({ k: window.__LHE.S.q.k, n: document.getElementById('qN').value, hash: location.hash }));
+    check('query.opens-on-picks', JSON.stringify(s6.k) === '[1,0]' && s6.n === 'pick' && /qk=1\.0/.test(s6.hash), JSON.stringify({ ...s6, pk6 }));
+    await Lq(async () => { const core = await import('/js/core.js'); core.setPicks('platform', null); window.__LHE.S.tlBy = 'none'; });
+    // 4: a link asking for a stacked chart of a measure that doesn't add up gets lines
+    await f.evaluate(() => { location.hash = '#/query?qm=skiprate&qv=area'; }); await settle(f);
+    check('query.link-no-stacked-rate', await Lq(() => window.__LHE.S.q.v === 'lines' && document.querySelector('#qViz button[data-v=lines]').getAttribute('aria-pressed') === 'true'));
+    // 7: heatmap: Everything else is its own grey row and doesn't set the colour scale; top list: a line of text
+    await setQ({ m: 'ms', g: 'artist', n: 8, k: null, o: true, t: 'year', v: 'heat' });
+    const h7 = await Lq(async () => { const o = window.__LHE.option('qChart'), m = await import('/js/query.js'), r = m._query.compute(); let mx = 0; for (const s of m.queryPage.last.series) if (s.key !== -1) for (let x = 0; x < r.bk.list.length; x++) mx = Math.max(mx, r.cells.ms[m.queryPage.last.series.indexOf(s) * r.bk.list.length + x]); return { vm: o.visualMap.length, series: o.series.length, max: o.visualMap[0].max, mainMax: mx / 3.6e6 }; });
+    check('query.heat-other-own-scale', h7.vm === 2 && h7.series === 2 && Math.abs(h7.max - h7.mainMax) < 1e-6, JSON.stringify(h7));
+    await f.screenshot({ path: join(SHOTS, 'qf-heat-other-1440.png'), fullPage: true });
+    await setQ({ m: 'ms', g: 'artist', n: 8, k: null, o: true, t: 'auto', v: 'top' });
+    const t7 = await Lq(() => ({ foot: document.getElementById('qFoot').textContent, vis: !document.getElementById('qFoot').classList.contains('hide'), bars: window.__LHE.option('qChart').series[0].data.length }));
+    check('query.top-other-as-text', t7.vis && /^Everyone else: [\d,]+\sh, \d+% of the total\.$/.test(t7.foot) && t7.bars === 8, JSON.stringify(t7));
+    // 12 + 13: a rate heatmap caps its colours at the 95th percentile, labels its ends with values, and draws real zeros
+    await setQ({ m: 'skiprate', g: 'hour', n: 50, k: null, o: false, t: 'month', v: 'heat' });
+    const h12 = await Lq(async () => { const o = window.__LHE.option('qChart'), m = await import('/js/query.js'), r = m._query.compute(); let zeros = 0, mx = 0; const nB = r.bk.list.length; for (let c = 0; c < r.drawn.length * nB; c++) { const x = r.cells.rows[c] >= 5 ? r.cells.sk[c] / r.cells.rows[c] : null; if (x === 0) zeros++; if (x > mx) mx = x; } const z = o.series[0].data.filter(d => d[2] === 0).length; return { text: o.visualMap[0].text, max: o.visualMap[0].max, mx, zeros, z }; });
+    check('query.heat-rate-scale', /%\+?$/.test(h12.text[0]) && h12.text[1] === '0%' && h12.max <= h12.mx && h12.z === h12.zeros, JSON.stringify(h12));
+    await f.screenshot({ path: join(SHOTS, 'qf-heat-1440.png'), fullPage: true });
+    // 8: empty results say why and offer a way out
+    await setQ({ m: 'ms', g: 'artist', n: 8, k: [], o: false, t: 'auto', v: 'bars' });
+    const e1 = await Lq(() => ({ vis: !document.getElementById('qNone').classList.contains('hide'), chart: document.getElementById('qChart').classList.contains('hide'), h: document.querySelector('#qNone h2')?.textContent, b: [...document.querySelectorAll('#qNone button')].map(b => b.textContent) }));
+    check('query.empty-none-chosen', e1.vis && e1.chart && e1.b.includes('Choose values'), JSON.stringify(e1));
+    await f.screenshot({ path: join(SHOTS, 'qf-empty-1440.png'), fullPage: true });
+    await f.click('#qNone [data-fk=qNonePick]'); await settle(f);
+    check('query.empty-choose-opens', await Lq(() => !document.getElementById('qPanel').classList.contains('hide') && document.activeElement?.id === 'qPS'));
+    await setQ({ m: 'ms', g: 'song', n: 8, k: null, o: false, t: 'auto', v: 'bars' });
+    const rare = await Lq(async () => { const m = await import('/js/query.js'), r = m._query.compute(); return r.ranked.findLast(k => r.tot.rows[k] < 5); });
+    await setQ({ m: 'skiprate', g: 'song', n: 8, k: [rare], o: false, t: 'month', v: 'lines' });
+    const e2 = await Lq(async () => ({ why: (await import('/js/query.js')).queryPage.last.empty, b: [...document.querySelectorAll('#qNone button')].map(b => b.textContent) }));
+    check('query.empty-rate', e2.why === 'rate' && e2.b.includes('Show by year'), JSON.stringify({ rare, ...e2 }));
+    await setQ({ m: 'ms', g: 'artist', n: 8, k: [999999999], o: false, t: 'auto', v: 'bars' });
+    const e3 = await Lq(async () => ({ why: (await import('/js/query.js')).queryPage.last.empty, k: window.__LHE.S.q.k }));
+    check('query.empty-bad-ids', e3.why === 'none' && JSON.stringify(e3.k) === '[]', JSON.stringify(e3));
+    // 16: a range with no plays keeps the query builder above the message
+    await setQ({ m: 'ms', g: 'artist', n: 8, k: null, o: false, t: 'auto', v: 'bars' });
+    await Lq(() => { window.__LHE.S.f.sets.platform = new Set([0]); window.__LHE.S.f.not.platform = new Set([0]); window.__LHE.schedule(); }); await settle(f);
+    const e4 = await Lq(() => ({ row: !!document.querySelector('#qRow #qM'), inCard: !!document.querySelector('#qResult #qEmpty:not(.hide) .empty-state'), idx: window.__LHE.S.idx.length }));
+    check('query.no-plays-keeps-builder', e4.idx > 0 || (e4.row && e4.inCard), JSON.stringify(e4));
+    await Lq(() => { const L = window.__LHE; delete L.S.f.sets.platform; delete L.S.f.not.platform; L.schedule(); }); await settle(f);
+    // 11: a daily axis over years names every year
+    const t11 = await Lq(async () => { const core = await import('/js/core.js'), L = window.__LHE, bk = core.buckets(L.days(2021, 1, 1), L.days(2023, 12, 31), 'day'), lab = core.timeLabels(bk.list, 'day'); const shown = bk.list.map((_, i) => i).filter(i => lab.interval(i)).map(i => lab.formatter('', i)); return shown; });
+    check('query.day-axis-years', ['2021', '2022', '2023'].every(y => t11.includes(y)) && t11.length <= 12, t11.join(','));
+    // 20: the filter panel's counts are kept while it stays open
+    const c20 = await Lq(async () => { const m = await import('/js/query.js'); m._query.valuesOf('platform'); const a = m._query.fcache().val; m._query.valuesOf('platform'); return a === m._query.fcache().val; });
+    check('query.filter-panel-cached', c20);
+    // 1: importing another export drops the last one's query (chosen ids, open panel)
+    await setQ({ m: 'ms', g: 'artist', n: 8, k: [0, 1, 2, 3000, 5000], o: false, t: 'auto', v: 'bars' });
+    await f.setInputFiles('#file2', FIX);
+    await f.waitForFunction((n) => window.__LHE.S.v && window.__LHE.S.v.n !== n && !window.__LHE.S.pending, await Lq(() => window.__LHE.S.v.n), { timeout: 60000 }); await settle(f);
+    await f.evaluate(() => window.__LHE.go('query')); await settle(f);
+    const i1 = await Lq(() => ({ q: window.__LHE.S.q, dim: document.getElementById('app').classList.contains('dimmed'), canvas: !!document.querySelector('#qChart canvas') }));
+    check('query.reimport-resets', i1.q.k === null && !i1.dim && i1.canvas && f.errors.length === 0, JSON.stringify({ ...i1, e: f.errors.slice(0, 2) }));
+    check('query.regressions-no-errors', f.errors.length === 0, f.errors.slice(0, 3).join(' | '));
+    await f.ctx.close();
   }
   // accessibility (axe) on the query page with its panel and table open
   {
