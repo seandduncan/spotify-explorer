@@ -9,6 +9,7 @@ import { overviewPage } from './overview.js';
 import { explorePage } from './explore.js';
 import { yearsPage } from './years.js';
 import { habitsPage } from './habits.js';
+import { insightsPage } from './insights.js';
 import { playsPage } from './plays.js';
 import { wrappedPage } from './wrappedpage.js';
 import { renderDetail } from './detail.js';
@@ -22,6 +23,7 @@ const PAGES = {
   songs: { title: 'Songs', page: explorePage('song') },
   years: { title: 'Years', page: yearsPage },
   habits: { title: 'Habits', page: habitsPage },
+  insights: { title: 'Insights', page: insightsPage },
   plays: { title: 'Plays', page: playsPage },
   wrapped: { title: 'Wrapped', page: wrappedPage, nofilters: true },
 };

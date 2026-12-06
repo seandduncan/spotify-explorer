@@ -107,11 +107,19 @@ async function errorsSuite() {
     ['habits-page', () => go('habits')],
     ['week-click', async () => { const b = await p.locator('#week').boundingBox(); await p.mouse.click(b.x + b.width * 0.6, b.y + b.height * 0.5); }],
     ['pivot', async () => { await p.selectOption('#prow', 'hour'); await p.selectOption('#pcol', 'platform'); await p.check('#pshare'); }],
+    ['insights-page', async () => { await p.click('#chips .link').catch(() => {}); await go('insights'); }],
+    ['insights-movers-by', () => p.click('#inMovBy button[data-v=song]')],
+    ['insights-mover-row', () => p.click('#inUp tbody tr:first-child .gopen')],
+    ['insights-spike-chart', async () => { await p.keyboard.press('Escape'); const b = await p.locator('#inSpikes').boundingBox(); await p.mouse.move(b.x + b.width * 0.5, b.y + b.height * 0.5); }],
+    ['insights-plays-mode', async () => { await p.click('#metric button[data-v=plays]'); await settle(p); await p.click('#metric button[data-v=ms]'); }],
+    ['insights-range', () => p.evaluate(() => window.__LHE.setRange(window.__LHE.days(2024, 1, 1), window.__LHE.days(2024, 12, 31)))],
+    ['insights-tables', () => p.evaluate(() => { for (const s of document.querySelectorAll('details.tbl summary')) if (s.offsetParent) s.click(); })],
+    ['insights-empty', async () => { await p.evaluate(() => window.__LHE.setRange(window.__LHE.days(2022, 6, 1), window.__LHE.days(2022, 6, 30))); await settle(p); await p.evaluate(() => window.__LHE.setRange(null, null)); }],
     ['plays-page', async () => { await p.click('#chips .link').catch(() => {}); await go('plays'); }],
     ['plays-sort', () => p.click('#ptable th button[data-fk="t-plays:sort:played"]')],
     ['plays-more', () => p.click('#ptable .gmore button')],
     ['detail-page', () => p.evaluate(() => window.__LHE.go('artist', 0))],
-    ['tables', async () => { for (const pg of ['overview', 'years', 'habits']) { await go(pg); await settle(p); await p.evaluate(() => { for (const s of document.querySelectorAll('details.tbl summary')) if (s.offsetParent) s.click(); }); } }],
+    ['tables', async () => { for (const pg of ['overview', 'years', 'habits', 'insights']) { await go(pg); await settle(p); await p.evaluate(() => { for (const s of document.querySelectorAll('details.tbl summary')) if (s.offsetParent) s.click(); }); } }],
     ['theme', async () => { await p.click('#settingsBtn'); await p.click('#themeSeg button[data-v=light]'); }],
     ['tz', async () => { if (!(await p.isVisible('#settings'))) await p.click('#settingsBtn'); await p.selectOption('#tz', 'Asia/Tokyo'); await p.keyboard.press('Escape'); }],
     ['kinds', async () => { await go('artists'); await settle(p); await p.evaluate(() => { window.__LHE.S.f.kinds = new Set([0, 1, 2]); window.__LHE.schedule(); }); }],
@@ -219,6 +227,46 @@ function reference(rowsFile, tz = 'America/New_York', thr = 30000, keep = null) 
   }
   return { rows: rows.length, ms, plays, years, dh, top: [...art].sort((a, b) => b[1] - a[1]).slice(0, 5).map(x => x[0]), artists: art.size };
 }
+// Independent counts for the Insights page: gap-based sessions, longest daily streak, the most plays of one song in
+// any seven days, and the day furthest above its four-week usual. Music only, all time.
+function insightsReference(rowsFile, tz = 'America/New_York', thr = 30000) {
+  const { audio, video } = JSON.parse(readFileSync(rowsFile, 'utf8'));
+  const seen = new Set(), rows = [];
+  for (const r of [...audio, ...video]) {
+    if (!r || !r.master_metadata_track_name) continue;
+    const k = `${r.ts}|${r.spotify_track_uri}|${r.ms_played}`; if (seen.has(k)) continue; seen.add(k); rows.push(r);
+  }
+  const dayOf = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const dnum = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5;
+  const ev = rows.map(r => { const end = Date.parse(r.ts) / 1000, start = end - Math.ceil(r.ms_played / 1000); return { r, end, start, day: dnum(dayOf.format(new Date(start * 1000))) }; }).sort((a, b) => a.end - b.end);
+  // sessions
+  let n = 0, lastEnd = -Infinity, sStart = 0, sEnd = 0, longest = 0;
+  for (const e of ev) {
+    if (!e.r.ms_played) continue;
+    if (e.start - lastEnd > 1800) { if (n) longest = Math.max(longest, sEnd - sStart); n++; sStart = e.start; sEnd = e.end; }
+    else { sStart = Math.min(sStart, e.start); sEnd = Math.max(sEnd, e.end); }
+    lastEnd = Math.max(lastEnd, e.end);
+  }
+  if (n) longest = Math.max(longest, sEnd - sStart);
+  // streak
+  const days = [...new Set(ev.map(e => e.day))].sort((a, b) => a - b);
+  let streak = 0, run = 0; for (let i = 0; i < days.length; i++) { run = i && days[i] === days[i - 1] + 1 ? run + 1 : 1; streak = Math.max(streak, run); }
+  // on repeat
+  const per = new Map();
+  for (const e of ev) { if (e.r.ms_played < thr) continue; const k = `${e.r.master_metadata_track_name.toLowerCase()}|${e.r.master_metadata_album_artist_name.toLowerCase()}`; if (!per.has(k)) per.set(k, []); per.get(k).push(e.day); }
+  let best = 0, bestSongs = 0;
+  for (const ds of per.values()) { ds.sort((a, b) => a - b); let l = 0, b = 0; for (let r = 0; r < ds.length; r++) { while (ds[r] - ds[l] >= 7) l++; b = Math.max(b, r - l + 1); } if (b >= 5) bestSongs++; best = Math.max(best, b); }
+  // spikes (time): trailing 28-day average as usual, at least 14 days with listening in that window
+  const d0 = days[0], L = days[days.length - 1] - d0 + 1, val = new Array(L).fill(0);
+  for (const e of ev) val[e.day - d0] += e.r.ms_played;
+  let top = null;
+  for (let d = 0; d < L; d++) {
+    const win = val.slice(Math.max(0, d - 28), d); if (win.filter(x => x > 0).length < 14) continue;
+    const u = win.reduce((a, b) => a + b, 0) / 28, ex = val[d] - u;
+    if (ex >= 3.6e6 && (!top || ex > top.ex)) top = { d: d + d0, ex };
+  }
+  return { sessions: n, longest, streak, activeDays: days.length, best, bestSongs, spikeDay: top && new Date(top.d * 864e5).toISOString().slice(0, 10) };
+}
 async function dataSuite() {
   const p = await page({ storage: { tz: 'America/New_York' } });
   await load(p);
@@ -253,6 +301,24 @@ async function dataSuite() {
   await p.evaluate(() => window.__LHE.go('years')); await settle(p);
   const ysum = await p.evaluate(() => [...document.querySelectorAll('#ytable tbody tr')].length);
   check('data.years-rows', ysum === Object.keys(ref.years).length, `${ysum} rows, ${Object.keys(ref.years).length} years`);
+  // Insights: sessions, streak, on repeat and the biggest spike, against the independent count
+  await p.evaluate(() => { location.hash = ''; }); await settle(p);
+  await p.click('#metric button[data-v=ms]'); await settle(p);
+  await p.evaluate(() => window.__LHE.go('insights')); await settle(p);
+  const ir = insightsReference(FIX.replace(/\.zip$/, '.rows.json'));
+  const ia = await p.evaluate(async () => {
+    const { _insights: m } = await import('/js/insights.js'); const S = window.__LHE.S, v = S.v;
+    const ss = m.sessionsOf(v, S.idx, S.thr); let longest = 0; for (let s = 0; s < ss.n; s++) longest = Math.max(longest, ss.en[s] - ss.st[s]);
+    const st = m.streakOf(v, S.idx, v.minDay, v.maxDay), rep = m.repeatsOf(v, S.idx, S.thr);
+    const sp = m.topSpikes(m.spikesOf(v, S.idx, 'ms', S.thr), v.minDay, v.maxDay, 'ms', 1)[0];
+    const iso = (d) => new Date(d * 864e5).toISOString().slice(0, 10);
+    return { sessions: ss.n, longest, streak: st.len, activeDays: st.active, best: rep[0]?.best || 0, bestSongs: rep.length, spikeDay: sp ? iso(sp.d) : null,
+      tile: document.querySelector('#inTiles [data-id="sessions"] .qv-v')?.textContent, firstSpikeRow: document.querySelector('#inSpikeList tbody tr .g1')?.textContent };
+  });
+  check('data.insights-sessions', ia.sessions === ir.sessions && ia.longest === ir.longest && ia.tile === ir.sessions.toLocaleString('en-US'), `app ${ia.sessions} (tile ${ia.tile}), longest ${ia.longest}s; reference ${ir.sessions}, ${ir.longest}s`);
+  check('data.insights-streak', ia.streak === ir.streak && ia.activeDays === ir.activeDays, `app ${ia.streak} days / ${ia.activeDays} active; reference ${ir.streak} / ${ir.activeDays}`);
+  check('data.insights-repeat', ia.best === ir.best && ia.bestSongs === ir.bestSongs, `app ${ia.best} in 7 days, ${ia.bestSongs} songs; reference ${ir.best}, ${ir.bestSongs}`);
+  check('data.insights-spike', ia.spikeDay === ir.spikeDay && !!ir.spikeDay, `app ${ia.spikeDay} (${ia.firstSpikeRow}); reference ${ir.spikeDay}`);
   await p.ctx.close();
 }
 
@@ -394,13 +460,34 @@ async function flowsSuite() {
   check('flows.heat-one-tab-stop', stops === 1, `${stops}`);
   // every table view has rows
   const emptyViews = [];
-  for (const pg of ['overview', 'years', 'habits']) {
+  for (const pg of ['overview', 'years', 'habits', 'insights']) {
     await go(pg);
     for (const d of await p.$$('details.tbl')) await d.$eval('summary', s => s.click());
     await settle(p);
     emptyViews.push(...await p.$$eval('details.tbl', ds => ds.filter(d => !d.closest('.hide') && !d.querySelector('tbody tr')).map(d => d.dataset.for)));
   }
   check('flows.table-views', emptyViews.length === 0, emptyViews.join(', '));
+  // Insights: rows act like the rest of the app (open the panel, step with arrows, set the time range)
+  {
+    await go('insights'); await settle(p);
+    const day = await p.textContent('#inSpikeList tbody tr:first-child .g1');
+    await p.click('#inSpikeList tbody tr:first-child .gopen'); await settle(p);
+    check('flows.insights-spike-day', (await p.textContent('#tlabel')) === day, `${await p.textContent('#tlabel')} (want ${day})`);
+    await p.evaluate(() => window.__LHE.setRange(null, null)); await settle(p);
+    await p.click('#inRepeat tbody tr:first-child [data-fk^="in-repeat:week:"]'); await settle(p);
+    const [fa, fb] = await p.evaluate(() => [window.__LHE.S.f.from, window.__LHE.S.f.to]);
+    check('flows.insights-repeat-week', fb - fa === 6, `${fa} to ${fb}`);
+    await p.evaluate(() => window.__LHE.setRange(window.__LHE.days(2024, 1, 1), window.__LHE.days(2024, 12, 31))); await settle(p);
+    const t1 = await p.textContent('#inUp tbody tr:nth-child(1) .g1'), t2 = await p.textContent('#inUp tbody tr:nth-child(2) .g1');
+    await p.focus('#inUp tbody tr:first-child .gopen'); await p.keyboard.press('Enter'); await settle(p);
+    const o1 = await p.textContent('#pTitle');
+    await p.focus('#inUp tbody tr:first-child .gopen').catch(() => {}); await p.keyboard.press('ArrowDown'); await settle(p);
+    check('flows.insights-mover-panel', o1 === t1 && (await p.textContent('#pTitle')) === t2, `${o1} then ${await p.textContent('#pTitle')} (want ${t1}, ${t2})`);
+    await p.keyboard.press('Escape'); await settle(p);
+    const hint = await p.textContent('#inTilesHint');
+    check('flows.insights-compare', /^2024 against 2023/.test(hint) && (await p.$$('#inTiles .pill')).length >= 6, hint.slice(0, 80));
+    await p.evaluate(() => window.__LHE.setRange(null, null)); await settle(p);
+  }
   // a link from another export does not apply its name filters
   await p.evaluate(() => { location.hash = '#/?artist=1&d=zzzzz'; }); await settle(p);
   check('flows.other-export-link-ignored', !(await p.evaluate(() => window.__LHE.S.f.sets.artist?.size)), await hash());
@@ -505,7 +592,7 @@ async function layoutSuite() {
     if (theme === 'dark') await p.screenshot({ path: join(SHOTS, `welcome-${vp}-${theme}.png`), fullPage: true });
     await load(p);
     await p.screenshot({ path: join(SHOTS, `dash-${vp}-${theme}.png`), fullPage: true });
-    for (const pg of ['overview', 'artists', 'years', 'habits']) {
+    for (const pg of ['overview', 'artists', 'years', 'habits', 'insights']) {
       if (pg !== 'overview') { await p.evaluate((pg) => window.__LHE.go(pg), pg); await settle(p); }
       if (pg === 'artists') { await p.evaluate(() => window.__LHE.open('artist', 0)); await settle(p); }
       if (pg !== 'overview') await p.screenshot({ path: join(SHOTS, `${pg}-${vp}-${theme}.png`), fullPage: false });
@@ -535,6 +622,13 @@ async function a11ySuite() {
     const res = await p.evaluate(async () => (await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'] })).violations.map(v => ({ id: v.id, impact: v.impact, n: v.nodes.length, sample: v.nodes.slice(0, 2).map(x => x.target.join(' ')) })));
     const serious = res.filter(v => v.impact === 'serious' || v.impact === 'critical');
     check(`a11y.axe.${vp}.${theme}`, serious.length === 0 ? (res.length ? 'warn' : true) : false, res.map(v => `${v.id}(${v.impact},${v.n}) ${v.sample.join(', ')}`).join('; ').slice(0, 500));
+    // the Insights page, with its tables open and a panel from the movers
+    await p.evaluate(() => window.__LHE.go('insights')); await settle(p);
+    for (const d of await p.$$('details.tbl')) await d.$eval('summary', s => s.click());
+    await p.click('#inUp tbody tr:first-child .gopen'); await settle(p);
+    const ri = await p.evaluate(async () => (await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'] })).violations.map(v => ({ id: v.id, impact: v.impact, n: v.nodes.length, sample: v.nodes.slice(0, 2).map(x => x.target.join(' ')) })));
+    const si = ri.filter(v => v.impact === 'serious' || v.impact === 'critical');
+    check(`a11y.axe-insights.${vp}.${theme}`, si.length === 0 ? (ri.length ? 'warn' : true) : false, ri.map(v => `${v.id}(${v.impact},${v.n}) ${v.sample.join(', ')}`).join('; ').slice(0, 500));
     await p.ctx.close();
   }
 }
