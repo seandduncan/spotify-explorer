@@ -1,6 +1,6 @@
 // Overview: one sentence that says what happened, the day-by-hour picture, the top five of each kind (each linking to
 // its page), and how taste moved over time.
-import { S, act, totals, isPlays, valOf, valText, playsLabel, tipFor, shortVal, unitFor, buckets, timeLabels, cssVar, words, cap, rangeName, pct, durUnit, slotFor, topArtists } from './core.js';
+import { S, act, totals, isPlays, valOf, valText, playsLabel, tipFor, shortVal, unitFor, buckets, timeLabels, cssVar, words, cap, rangeName, pct, durUnit, slotFor, topArtists, colouredKeys, isPicked } from './core.js';
 import { el, fmtInt, fmtDuration, tip, tapGate } from './charts.js';
 import { summary, ranked, fmtDay } from './data.js';
 import { spectrogram } from './spectrogram.js';
@@ -144,8 +144,10 @@ export function renderTaste() {
   const v = S.v, idx = S.idx, [a, b] = S.span;
   const { g, list, keyOf } = buckets(a, b);
   const ad = v.dims.artist, w = words();
-  // the coloured eight of this scope (music only); podcasts-only scopes fall back to the top shows, in grey
-  const top = topArtists().length ? topArtists() : ranked(totals('artist'), S.metric).slice(0, 8);
+  // the coloured artists of this scope: the ones you picked, else the top eight (music only); podcasts-only scopes
+  // fall back to the top shows, in grey
+  const picked = isPicked('artist'), mine = picked ? colouredKeys('artist') : topArtists();
+  const top = mine.length ? mine : ranked(totals('artist'), S.metric).slice(0, 8);
   const pos = new Map(top.map((k, i) => [k, i]));
   const n = list.length, ser = top.map(() => new Float64Array(n)), total = new Float64Array(n);
   const plays = isPlays();
@@ -175,9 +177,10 @@ export function renderTaste() {
   const host = document.getElementById('taste'), multi = document.getElementById('tasteMulti');
   const many = S.tasteMode === 'multi';
   host.classList.toggle('hide', many); multi.classList.toggle('hide', !many);
+  const who = picked && mine.length ? `The ${w.artists} you picked to colour` : `Your eight most-listened ${w.artists} in this selection`;
   document.getElementById('tasteHint').textContent = many
-    ? `Your eight most-listened ${w.artists} in this selection, one chart each, all on the same scale so the shapes compare. Click a name to open that ${w.artist}; drag across bars to zoom.`
-    : `Your eight most-listened ${w.artists} in this selection, stacked over time. Each keeps its colour on every page while it stays in your top eight${greyIdx.length ? '; the rest share one grey band' : ''}. ${matchMedia('(pointer: coarse)').matches ? 'Tap a band to read it, tap again' : 'Click a band'} to open that ${w.artist}.`;
+    ? `${who}, one chart each, all on the same scale so the shapes compare. Click a name to open that ${w.artist}; drag across bars to zoom.`
+    : `${who}, stacked over time. Each keeps its colour on every page${picked ? '' : ' while it stays in your top eight'}${greyIdx.length ? '; the rest share one grey band' : ''}. ${matchMedia('(pointer: coarse)').matches ? 'Tap a band to read it, tap again' : 'Click a band'} to open that ${w.artist}.`;
   if (many) { multiples(multi, top, ser, total, list, g); tasteTable(ss, list, g, fmtTip, fmtY, share, total, rest, u, v); return; }
   const narrow = host.clientWidth < 600;
   host.style.height = narrow ? `${300 + 22 * Math.ceil((ss.length + (share ? 1 : 0)) / 2)}px` : '';

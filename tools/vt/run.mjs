@@ -695,19 +695,21 @@ async function colourSuite() {
     check(`${T}.scale-keeps-focus`, fk.endsWith(':scale:share'), fk);
     await p.evaluate(() => { window.__LHE.S.route.sel = []; window.__LHE.schedule({ quiet: true }); }); await settle(p);
     // colour by artist: one band per coloured artist plus everyone else, named in the key
-    await p.click('#etlhead button[data-v=artist]'); await settle(p);
+    await p.selectOption('#etlhead select.tl-by', 'artist'); await settle(p);
     const ba = await p.evaluate(() => { const h = document.getElementById('etl'), L = window.__LHE; return { bands: [...h.querySelectorAll('.tl-band')].map(g => g.getAttribute('class')), key: h.querySelector('.tl-key')?.textContent || '', top: L.S.v.dims.artist.name([...L.S.colorOf].sort((a, b) => a[1] - b[1])[0][0]), stored: localStorage.getItem('tlBy') }; });
-    check(`${T}.colour-by-artist`, ba.bands.length === 9 && ba.bands.at(-1).includes('c9') && ba.key.includes(ba.top.slice(0, 10)) && ba.stored === 'artist', JSON.stringify(ba));
+    // (round 3) on Share of all, the grey "Everyone else" is left out when the coloured eight are under a quarter of
+    // listening, as they are in the fixture; the key still names it and says why
+    check(`${T}.colour-by-artist`, ba.bands.length === 8 && !ba.bands.some(b => b.includes('c9')) && ba.key.includes(ba.top.slice(0, 10)) && ba.key.includes('Everyone else') && /own scale: the coloured ones are \d+% of listening/.test(ba.key) && ba.stored === 'artist', JSON.stringify(ba));
     await p.click('#etlhead button[data-v=own]'); await settle(p);
     const bo = await p.evaluate(() => document.querySelectorAll('#etl .tl-band').length);
     check(`${T}.colour-by-artist-own-scale`, bo === 8, String(bo));
-    await p.click('#etlhead button[data-v=platform]'); await settle(p);
+    await p.selectOption('#etlhead select.tl-by', 'platform'); await settle(p);
     const bp = await p.evaluate(() => ({ n: document.querySelectorAll('#etl .tl-band').length, key: document.querySelector('#etl .tl-key')?.textContent || '' }));
     check(`${T}.colour-by-platform`, bp.n >= 2 && bp.n <= 8 && /iOS|Android/.test(bp.key), JSON.stringify(bp));
     // the setting follows to the other explorer pages
     await go('songs');
-    check(`${T}.colour-by-shared`, await p.evaluate(() => document.querySelector('#etlhead button[data-v=platform]')?.getAttribute('aria-pressed') === 'true' && document.querySelectorAll('#etl .tl-band').length > 1));
-    await p.click('#etlhead button[data-v=none]'); await settle(p);
+    check(`${T}.colour-by-shared`, await p.evaluate(() => document.querySelector('#etlhead select.tl-by')?.value === 'platform' && document.querySelectorAll('#etl .tl-band').length > 1));
+    await p.selectOption('#etlhead select.tl-by', 'none'); await settle(p);
     if (theme === 'dark') {
       // group by artist: heading rows, every row under its own artist, artists by their total, keys skip headings
       await go('albums');
@@ -744,6 +746,147 @@ async function colourSuite() {
   await p.ctx.close();
 }
 
+// ---------- suite: colour picking (round 3) ----------
+// Colour by any of several fields, choose which values get the colours, hide "Everyone else" or a value from the key.
+async function colourPickSuite() {
+  const p = await page({ w: 1440 });
+  await load(p, FIX, true);
+  const go = async (pg) => { await p.evaluate((pg) => window.__LHE.go(pg), pg); await settle(p); };
+  const by = async (f) => { await p.selectOption('#etlhead select.tl-by', f); await settle(p); };
+  const tl = () => p.evaluate(() => { const h = document.getElementById('etl'); return { bands: [...h.querySelectorAll('.tl-band')].map(g => g.getAttribute('class').replace('tl-band ', '')), key: [...h.querySelectorAll('.tl-key .tl-ki')].map(x => [x.textContent, x.getAttribute('aria-pressed')]) }; });
+  await go('songs');
+  await p.evaluate(() => { window.__LHE.S.tlScale = 'share'; localStorage.setItem('tlScale', 'share'); });
+  // every field in the Colour by menu splits the bars, and each band is named in the key
+  const fields = await p.$$eval('#etlhead select.tl-by option', os => os.map(o => o.value));
+  check('colourpick.fields', fields.length >= 8 && fields[0] === 'none' && ['artist', 'album', 'platform', 'country', 'shuffle', 'skipped'].every(f => fields.includes(f)), fields.join(','));
+  const bad = [];
+  for (const f of fields.slice(1)) {
+    await by(f);
+    const t = await tl();
+    const named = t.key.filter(x => x[1] != null).length;
+    if (!t.bands.length || named < t.bands.length) bad.push(`${f}:${t.bands.length}/${named}`);
+  }
+  check('colourpick.every-field-splits', !bad.length, bad.join(' '));
+  // automatic shuffle colours come from the stable rule, the same as colorSlot() gives the Query page
+  await by('shuffle');
+  const cs = await p.evaluate(async () => { const c = await import('/js/core.js'); return { slots: [0, 1].map(k => c.colorSlot('shuffle', k)), hour: c.colorSlot('hour', 0) >= 0, art: [...window.__LHE.S.colorOf].every(([k, s]) => c.colorSlot('artist', k) === s) }; });
+  check('colourpick.colorslot-contract', cs.slots.every(s => s >= 1 && s <= 8) && cs.slots[0] !== cs.slots[1] && cs.hour && cs.art, JSON.stringify(cs));
+
+  // pick specific artists on the Songs page: three from outside the automatic eight
+  await by('artist');
+  const auto = await p.evaluate(() => [...window.__LHE.S.colorOf]);
+  await p.click('#etlhead .tl-pick'); await p.waitForSelector('#cpop:not(.hide)');
+  const op = await p.evaluate(() => ({ focus: document.activeElement?.classList.contains('cp-find'), exp: document.querySelector('#etlhead .tl-pick').getAttribute('aria-expanded'), rows: document.querySelectorAll('#cpop .cp-row').length, ticked: document.querySelectorAll('#cpop .cp-row input:checked').length, reset: document.querySelector('#cpop .cp-reset').disabled }));
+  check('colourpick.picker-opens', op.focus && op.exp === 'true' && op.rows > 8 && op.ticked === auto.length && op.reset, JSON.stringify(op));
+  await p.screenshot({ path: join(SHOTS, 'cp-picker-1440.png') });
+  // keyboard: search for the 12th artist, arrow into the list, Space ticks it
+  const want = await p.evaluate(() => [...document.querySelectorAll('#cpop .cp-row')].slice(10, 13).map(r => ({ k: +r.querySelector('input').dataset.k, name: r.querySelector('.cp-n1').textContent })));
+  await p.keyboard.type(want[1].name.slice(0, 12)); await p.waitForTimeout(250);
+  await p.keyboard.press('ArrowDown');
+  const onRow = await p.evaluate(() => +document.activeElement?.dataset?.k);
+  await p.keyboard.press('Space'); await settle(p);
+  const k1 = await p.evaluate((k) => ({ picked: window.__LHE.S.colorOf.has(k), n: window.__LHE.S.colorOf.size, live: document.getElementById('announce').textContent, focus: +document.activeElement?.dataset?.k }), want[1].k);
+  check('colourpick.keyboard-tick', onRow === want[1].k && k1.picked && k1.n === 1 && /coloured/.test(k1.live) && k1.focus === want[1].k, JSON.stringify({ onRow, ...k1 }));
+  // then two more by clicking
+  await p.fill('#cpop .cp-find', ''); await p.waitForTimeout(250);
+  for (const x of [want[0], want[2]]) { await p.click(`#cpop .cp-row input[data-k="${x.k}"]`); await settle(p); }
+  const picked = await p.evaluate(() => [...window.__LHE.S.colorOf]);
+  check('colourpick.picked-three', picked.length === 3 && new Set(picked.map(x => x[1])).size === 3 && want.every(w => picked.some(x => x[0] === w.k)), JSON.stringify(picked));
+  // Escape closes and puts focus back on the button
+  await p.keyboard.press('Escape');
+  const esc = await p.evaluate(() => ({ hidden: document.getElementById('cpop').classList.contains('hide'), fk: document.activeElement?.dataset?.fk, exp: document.querySelector('#etlhead .tl-pick').getAttribute('aria-expanded'), panel: (window.__LHE.S.route.sel || []).length, label: document.querySelector('#etlhead .tl-pick').textContent }));
+  check('colourpick.escape-returns-focus', esc.hidden && esc.fk === 'esong:pick' && esc.exp === 'false' && /3 picked/.test(esc.label), JSON.stringify(esc));
+  // the timeline: one band per picked artist in its colour, and the row swatches follow the picks
+  const t1 = await tl();
+  const sw = await p.evaluate((picked) => {
+    const m = new Map(picked), tc = window.__LHE.S.ds.trackCols, rows = [...document.querySelectorAll('#etable tbody tr[data-k]')];
+    let bad = 0, coloured = 0; for (const tr of rows) { const s = m.get(tc.songArtist[+tr.dataset.k]) || 0, c = tr.querySelector('.sw').className; if (s) coloured++; if (s ? !c.includes(`c${s}`) : /\bc\d\b/.test(c)) bad++; }
+    return { n: rows.length, bad, coloured };
+  }, picked);
+  check('colourpick.timeline-bands', picked.every(([, s]) => t1.bands.includes(`c${s}`)) && t1.bands.filter(b => b !== 'c9').length === 3, JSON.stringify(t1));
+  check('colourpick.row-swatches', sw.n > 0 && !sw.bad && sw.coloured > 0, JSON.stringify(sw));
+  // the URL carries them
+  const hash = await p.evaluate(() => location.hash);
+  check('colourpick.url', /[?&]ck=artist\.\d+-\d/.test(hash) && /[?&]d=/.test(hash), hash);
+  // "Everyone else" from the key: three small artists are far under a quarter, so it starts hidden
+  const ot = t1.key.find(x => x[0] === 'Everyone else');
+  await p.mouse.move(5, 5); await p.waitForTimeout(150);
+  await p.click('#etl .tl-kb[data-fk="etl:key:other"]'); await settle(p);
+  const t2 = await tl();
+  const fo = await p.evaluate(() => document.activeElement?.dataset?.fk);
+  check('colourpick.show-everyone-else', ot?.[1] === 'false' && t2.bands.includes('c9') && t2.bands.length === t1.bands.length + 1 && t2.key.find(x => x[0] === 'Everyone else')?.[1] === 'true' && fo === 'etl:key:other', JSON.stringify({ ot, t2: t2.bands, fo: fo ?? null, ae: await p.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)) }));
+  await p.click('#etl .tl-kb[data-fk="etl:key:other"]'); await settle(p);
+  await p.screenshot({ path: join(SHOTS, 'cp-songs-picked-1440.png') });
+  // a value hidden from the key: its band goes, the others stay
+  await p.click(`#etl .tl-kb[data-fk="etl:key:${picked[0][0]}"]`); await settle(p);
+  const t3 = await tl();
+  check('colourpick.key-hides-value', !t3.bands.includes(`c${picked[0][1]}`) && t3.bands.length === t1.bands.length - 1 && t3.key.filter(x => x[1] === 'false').length === 2, JSON.stringify(t3.bands));
+  await p.screenshot({ path: join(SHOTS, 'cp-everyone-else-hidden-1440.png') });
+  await p.click(`#etl .tl-kb[data-fk="etl:key:${picked[0][0]}"]`); await settle(p);
+  // a filter change doesn't repaint the picked artists (exclude the biggest one of all time, change the range)
+  await p.evaluate((a) => { const L = window.__LHE; L.S.f.not.artist = new Set([a]); L.setRange(L.days(2023, 1, 1), L.days(2023, 12, 31)); }, auto.find(x => x[1] === 1)[0]);
+  await settle(p);
+  const after = await p.evaluate(() => [...window.__LHE.S.colorOf]);
+  check('colourpick.filter-keeps-picks', JSON.stringify(after) === JSON.stringify(picked), JSON.stringify(after));
+  await p.evaluate(() => { const L = window.__LHE; L.S.f.not = {}; L.setRange(null, null); }); await settle(p);
+  // the Insights scatter and Overview follow the picks
+  await go('overview');
+  const ov = await p.evaluate(() => document.getElementById('tasteHint').textContent);
+  check('colourpick.overview-follows', /you picked/.test(ov), ov);
+  await go('songs');
+  // picks survive a reload (kept for this export)
+  await p.reload(); await p.waitForFunction(() => window.__LHE?.S.idx && !window.__LHE.S.pending && document.querySelector('#etl'), null, { timeout: 30000 }); await settle(p);
+  const re = await p.evaluate(() => [...window.__LHE.S.colorOf]);
+  check('colourpick.survive-reload', JSON.stringify(re) === JSON.stringify(picked), JSON.stringify(re));
+  // the link opens the same picks in another browser
+  const link = await p.evaluate(() => location.hash);
+  const q = await page({ w: 1440 });
+  await q.goto(`${BASE}/?test${link}`); await q.waitForSelector('#welcome:not(.hide)'); await q.setChecked('#remember', false); await q.setInputFiles('#file', FIX);
+  await q.waitForFunction(() => window.__LHE?.S.idx && !window.__LHE.S.pending, null, { timeout: 60000 }); await settle(q);
+  const qq = await q.evaluate(() => [...window.__LHE.S.colorOf]);
+  check('colourpick.link-applies', JSON.stringify(qq) === JSON.stringify(picked), JSON.stringify(qq));
+  check('colourpick.no-errors-link', !q.errors.length, q.errors.slice(0, 3).join(' | '));
+  await q.ctx.close();
+  // Reset to automatic restores the automatic colours
+  await p.click('#etlhead .tl-pick'); await p.waitForSelector('#cpop:not(.hide)');
+  await p.click('#cpop .cp-reset'); await settle(p);
+  const rs = await p.evaluate(() => ({ c: [...window.__LHE.S.colorOf], hash: location.hash, label: document.querySelector('#etlhead .tl-pick').textContent, stored: Object.keys(localStorage).filter(k => k.startsWith('ck:') && localStorage.getItem(k)).length }));
+  check('colourpick.reset', JSON.stringify(rs.c.sort()) === JSON.stringify([...auto].sort()) && !rs.hash.includes('ck=') && !/picked/.test(rs.label) && rs.stored === 0, JSON.stringify(rs));
+  // picking platforms: Colour by Platform, untick all, tick one: just that platform is coloured, the songs lose swatches
+  await p.click('#cpop .cp-done');
+  await by('platform');
+  await p.click('#etlhead .tl-pick'); await p.waitForSelector('#cpop:not(.hide)');
+  await p.click('#cpop .cp-none'); await settle(p);
+  const pk = await p.evaluate(() => +document.querySelectorAll('#cpop .cp-row input')[2].dataset.k);
+  await p.click(`#cpop .cp-row input[data-k="${pk}"]`); await settle(p);
+  const pl = await p.evaluate(async (k) => { const c = await import('/js/core.js'); return { slot: c.colorSlot('platform', k), others: [0, 1, 2, 3, 4, 5].filter(x => x !== k).map(x => c.colorSlot('platform', x)), sw: document.querySelectorAll('#etable tbody tr .sw').length, bands: [...document.querySelectorAll('#etl .tl-band')].length }; }, pk);
+  check('colourpick.platform-pick', pl.slot > 0 && pl.others.every(x => x === 0) && pl.sw === 0 && pl.bands >= 1, JSON.stringify(pl));
+  await p.keyboard.press('Escape');
+  check('colourpick.no-errors', !p.errors.length, p.errors.slice(0, 3).join(' | '));
+  await p.ctx.close();
+
+  // 390 and 360 wide: the controls wrap, the picker fits, nothing scrolls sideways
+  for (const w of [390, 360]) {
+    const m = await page({ w, h: 800, touch: true });
+    await load(m);
+    await m.evaluate(() => { localStorage.setItem('tlScale', 'share'); window.__LHE.S.tlScale = 'share'; window.__LHE.go('songs'); }); await settle(m);
+    await m.selectOption('#etlhead select.tl-by', 'artist'); await settle(m);
+    await m.click('#etlhead .tl-pick'); await m.waitForSelector('#cpop:not(.hide)');
+    const want2 = await m.evaluate(() => [...document.querySelectorAll('#cpop .cp-row input')].slice(9, 12).map(x => x.dataset.k));
+    for (const k of want2) { await m.click(`#cpop .cp-row input[data-k="${k}"]`); await settle(m); }
+    const fit = await m.evaluate(() => { const r = document.getElementById('cpop').getBoundingClientRect(); return { sw: document.documentElement.scrollWidth, iw: innerWidth, l: Math.round(r.left), r: Math.round(r.right), n: window.__LHE.S.colorOf.size }; });
+    check(`colourpick.${w}-picker-fits`, fit.sw <= fit.iw && fit.l >= 0 && fit.r <= fit.iw && fit.n === 3, JSON.stringify(fit));
+    if (w === 390) await m.screenshot({ path: join(SHOTS, 'cp-picker-390.png') });
+    await m.click('#cpop .cp-done'); await settle(m);
+    await m.locator('#etl').scrollIntoViewIfNeeded();
+    const fit2 = await m.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth, head: Math.round(document.getElementById('etlhead').getBoundingClientRect().right) }));
+    check(`colourpick.${w}-no-overflow`, fit2.sw <= fit2.iw && fit2.head <= fit2.iw, JSON.stringify(fit2));
+    if (w === 390) await m.screenshot({ path: join(SHOTS, 'cp-songs-picked-390.png') });
+    check(`colourpick.${w}-no-errors`, !m.errors.length, m.errors.slice(0, 3).join(' | '));
+    await m.ctx.close();
+  }
+}
+
 // ---------- suite: perf ----------
 async function perfSuite() {
   const p = await page();
@@ -757,12 +900,24 @@ async function perfSuite() {
   check('perf.render-plays-mode', tp[1] < 700 ? true : tp[1] < 1200 ? 'warn' : false, `${tp[1].toFixed(0)} ms`);
   const f = await p.evaluate(() => { const a = performance.now(); window.__LHE.S.f.sets.artist = new Set([0]); window.__LHE.render(); return performance.now() - a; });
   check('perf.filter-click', f < 700 ? true : f < 1200 ? 'warn' : false, `${f.toFixed(0)} ms`);
+  // colouring (round 3): splitting the Songs timeline by song or artist costs little on top of a plain render
+  await p.evaluate(() => { window.__LHE.S.f.sets = {}; window.__LHE.go('songs'); }); await settle(p);
+  const ct = await p.evaluate(async () => {
+    const L = window.__LHE, c = await import('/js/core.js'), med = () => { const t = []; for (let i = 0; i < 3; i++) { const a = performance.now(); L.render(); t.push(performance.now() - a); } return t.sort((x, y) => x - y)[1]; };
+    L.S.tlBy = 'none'; const plain = med();
+    L.S.tlBy = 'song'; const song = med();
+    L.S.tlBy = 'artist'; const artist = med();
+    const a = performance.now(); for (let i = 0; i < 5; i++) { c.scopeColors(); c.colouredKeys('artist'); } const scope = (performance.now() - a) / 5;
+    L.S.tlBy = 'none'; L.render();
+    return { plain, song, artist, scope };
+  });
+  check('perf.colour-split', ct.song - ct.plain < 100 && ct.artist - ct.plain < 100 && ct.scope < 100 ? true : 'warn', JSON.stringify(Object.fromEntries(Object.entries(ct).map(([k, x]) => [k, Math.round(x)]))));
   const mem = await p.evaluate(() => performance.memory ? performance.memory.usedJSHeapSize / 1e6 : 0);
   check('perf.memory', mem < 600 ? true : 'warn', `${mem.toFixed(0)} MB heap`);
   await p.ctx.close();
 }
 
-const SUITE_FNS = { errors: async () => { await errorsSuite(); await storageBlocked(); }, data: dataSuite, flows: flowsSuite, layout: async () => { await layoutSuite(); await reachSuite(); }, a11y: a11ySuite, perf: perfSuite, colour: colourSuite };
+const SUITE_FNS = { errors: async () => { await errorsSuite(); await storageBlocked(); }, data: dataSuite, flows: flowsSuite, layout: async () => { await layoutSuite(); await reachSuite(); }, a11y: a11ySuite, perf: perfSuite, colour: async () => { await colourSuite(); await colourPickSuite(); } };
 for (const s of SUITES) { try { await SUITE_FNS[s](); } catch (e) { check(`${s}.crashed`, false, e.message.split('\n')[0]); } }
 await browser.close(); server.close();
 

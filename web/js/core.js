@@ -12,6 +12,11 @@ export const store = {
   set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage off */ } },
 };
 
+// What the timeline bars can be split by ("Colour by"). Kept short: fields with a handful of values that matter.
+export const COLOR_FIELDS = [
+  ['none', 'None'], ['artist', 'Artist'], ['album', 'Album'], ['song', 'Song'], ['platform', 'Platform'], ['device', 'Device'],
+  ['country', 'Country'], ['shuffle', 'Shuffle'], ['skipped', 'Skipped'], ['rstart', 'How it started'], ['rend', 'How it ended'],
+];
 export const S = {
   ds: null, v: null, f: emptyFilters(), idx: null, saved: false, id: '',
   metric: store.get('metric', 'ms') === 'plays' ? 'plays' : 'ms',
@@ -20,7 +25,10 @@ export const S = {
   route: { page: 'overview', id: null, sel: null, sort: null },
   // Timeline view settings, shared by every page: what the bars are coloured by when no row is highlighted, and
   // whether a highlighted row is drawn as its part of all listening or on its own scale.
-  tlBy: ['none', 'artist', 'platform'].includes(store.get('tlBy')) ? store.get('tlBy') : 'none',
+  tlBy: COLOR_FIELDS.some(x => x[0] === store.get('tlBy')) ? store.get('tlBy') : 'none',
+  // "Everyone else" on a split timeline: 'auto' (follows the scale, and hides when the coloured values are a small
+  // part of listening), 'show' or 'hide'. tlHide: coloured values hidden from the bars by clicking them in the key.
+  tlOther: ['show', 'hide'].includes(store.get('tlOther')) ? store.get('tlOther') : 'auto', tlHide: new Set(), ckv: 0,
   tlScale: store.get('tlScale') === 'share' ? 'share' : 'own',
   colorOf: new Map(), tables: {}, w: null, span: [0, 0],
 };
@@ -46,27 +54,29 @@ export function words() {
 }
 export const cap = (s) => s[0].toUpperCase() + s.slice(1);
 
-// Colour follows the artist. Eight colours, for the eight most-listened artists of what you are looking at (music
-// only, so podcasts never take a colour; ranked by time whatever the metric, so Time/Plays never recolours):
-// - the eight most-listened artists of all time each own a "home" colour and always show in it when they are coloured;
-// - another artist in the current top eight takes the colour it had last time if that is free, else a colour picked
+// ---- colour ----
+// The grey band's name for each field.
+export const OTHER_NAME = { artist: 'Everyone else', album: 'Other albums', song: 'Other songs', platform: 'Other platforms', device: 'Other devices', country: 'Other countries' };
+export const otherName = (f) => OTHER_NAME[f] || 'Everything else';
+// Artists, albums and songs are ranked on music only, so podcasts never take a colour.
+const MUSIC = new Set(['artist', 'album', 'song']);
+
+// Colour follows the value. Eight colours, for the eight biggest values of the field in what you are looking at
+// (ranked by time whatever the metric, so Time/Plays never recolours), unless you picked them yourself:
+// - the eight biggest values of all time each own a "home" colour and always show in it when they are coloured;
+// - another value in the current top eight takes the colour it had last time if that is free, else a colour picked
 //   from its id (so it tends to get the same one in every period), else the first free one;
-// - everyone else is grey.
-// So an artist who stays in the top eight as you change the time range or filters keeps its colour, and the
-// all-time favourites never change colour at all. Albums and songs take their artist's colour.
-let home = new Map(), lastSlot = new Map();
-export function assignColors() {
-  const v = S.v, kc = v.dims.kind.col, out = [];
-  for (let i = 0; i < v.n; i++) if (kc[i] === 0) out.push(i);
-  const g = groupBy(v, Int32Array.from(out), v.dims.artist.col, v.dims.artist.size, 0);
-  home = new Map(ranked(g, 'ms').slice(0, 8).map((k, i) => [k, i + 1]));
-  lastSlot = new Map(home);
-  S.colorOf = new Map(home);
-}
-// The top eight music artists by time in the current scope.
-export function topArtists(idx = S.idx, n = 8) {
-  const v = S.v, kc = v.dims.kind.col, ac = v.dims.artist.col, ms = new Float64Array(v.dims.artist.size);
-  for (let j = 0; j < idx.length; j++) { const i = idx[j]; if (kc[i] === 0) ms[ac[i]] += v.ms[i]; }
+// - everything else is grey.
+// Picked colours ("Choose colours") replace all of that for their field: exactly the picked values are coloured, in
+// the colour each was given, whatever their rank, and everything else is grey. Albums and songs take their artist's
+// colour, unless the timeline is coloured by album or song, when they carry their own.
+const fstate = new Map(); // field -> { home, last, map, gen }
+let picks = new Map(), cgen = 0; // field -> [[key, slot], ...]
+const state = (f) => { let st = fstate.get(f); if (!st) fstate.set(f, st = { home: null, last: new Map(), map: new Map(), gen: -1 }); return st; };
+// The n biggest values of a field by time over idx (all rows when idx is null).
+export function topKeys(f, idx = S.idx, n = 8) {
+  const v = S.v, d = v.dims[f], col = d.col, kc = v.dims.kind.col, music = MUSIC.has(f), ms = new Float64Array(d.size), N = idx ? idx.length : v.n;
+  for (let j = 0; j < N; j++) { const i = idx ? idx[j] : j; if (!music || kc[i] === 0) ms[col[i]] += v.ms[i]; }
   const top = [];
   for (let k = 0; k < ms.length; k++) {
     if (!(ms[k] > 0)) continue;
@@ -75,24 +85,107 @@ export function topArtists(idx = S.idx, n = 8) {
   }
   return top;
 }
-export function scopeColors() {
-  const top = topArtists(), out = new Map(), used = new Set();
-  for (const k of top) if (home.has(k)) { out.set(k, home.get(k)); used.add(home.get(k)); }
+function autoColors(f, st) {
+  if (!st.home) { st.home = new Map(topKeys(f, null).map((k, i) => [k, i + 1])); for (const [k, s] of st.home) st.last.set(k, s); }
+  const top = topKeys(f), out = new Map(), used = new Set();
+  for (const k of top) if (st.home.has(k)) { out.set(k, st.home.get(k)); used.add(st.home.get(k)); }
   const take = (k, s) => { if (s && !used.has(s)) { out.set(k, s); used.add(s); return true; } return false; };
-  for (const k of top) if (!out.has(k) && !take(k, lastSlot.get(k)) && !take(k, 1 + ((k * 2654435761) >>> 0) % 8)) for (let s = 1; s <= 8; s++) if (take(k, s)) break;
-  for (const [k, s] of out) lastSlot.set(k, s);
-  S.colorOf = out;
+  for (const k of top) if (!out.has(k) && !take(k, st.last.get(k)) && !take(k, 1 + ((k * 2654435761) >>> 0) % 8)) for (let s = 1; s <= 8; s++) if (take(k, s)) break;
+  for (const [k, s] of out) st.last.set(k, s);
+  return out;
+}
+// The coloured values of a field (key -> slot 1-8) for what you are looking at. Cached until the scope or picks change.
+export function fieldColors(f) {
+  if (!S.v?.dims[f]) return new Map();
+  const st = state(f);
+  if (st.gen !== cgen) { const p = picks.get(f); st.map = p ? new Map(p) : autoColors(f, st); st.gen = cgen; }
+  return st.map;
+}
+export const isPicked = (f) => picks.has(f);
+export const getPicks = (f) => picks.get(f) || null;
+// The field whose picks the URL and the "Choose colours" button are about: the colour-by field, or artists.
+export const colorField = () => (S.tlBy === 'none' ? 'artist' : S.tlBy);
+// Picks as text: "key-slot.key-slot", "none" when every value was unticked, empty for automatic.
+const picksText = (p) => (p.length ? p.map(([k, s]) => `${k}-${s}`).join('.') : 'none');
+function savePicks(f) { const p = picks.get(f); store.set(`ck:${S.id}:${f}`, p ? picksText(p) : ''); }
+function parsePicks(f, txt) {
+  const d = S.v?.dims[f]; if (!d || !txt) return null;
+  if (txt === 'none') return [];
+  const out = [], slots = new Set(), keys = new Set();
+  for (const x of txt.split('.')) {
+    const m = /^(\d+)-([1-8])$/.exec(x); if (!m) continue;
+    const k = +m[1], s = +m[2];
+    if (k >= d.size || slots.has(s) || keys.has(k) || out.length >= 8) continue; // a key the export doesn't have is dropped
+    slots.add(s); keys.add(k); out.push([k, s]);
+  }
+  return out;
+}
+function changed(f) { cgen++; S.ckv = (S.ckv || 0) + 1; if (f === 'artist') S.colorOf = fieldColors('artist'); }
+// Set a field's picks (an array of [key, slot]); null goes back to automatic.
+export function setPicks(f, p) { if (p) picks.set(f, p); else picks.delete(f); savePicks(f); changed(f); }
+// Tick or untick one value. The first change starts from the colours on show, so nothing else changes colour, except
+// ticking a ninth value while all eight automatic colours are taken: that starts your own picks with just it.
+// A newly ticked value keeps the colour it has if that is free, else takes the first free one, so a few picks sit next
+// to each other in the palette's validated order.
+export function togglePick(f, k) {
+  let cur = picks.get(f);
+  if (!cur) { const auto = [...fieldColors(f)].sort((a, b) => a[1] - b[1]); cur = auto.length < 8 || auto.some(x => x[0] === k) ? auto : []; }
+  const i = cur.findIndex(x => x[0] === k);
+  if (i >= 0) { setPicks(f, cur.filter((_, j) => j !== i)); return false; }
+  if (cur.length >= 8) return null;
+  const used = new Set(cur.map(x => x[1])), want = [fieldColors(f).get(k), 1, 2, 3, 4, 5, 6, 7, 8];
+  const s = want.find(x => x && !used.has(x));
+  setPicks(f, [...cur, [k, s]]);
+  return true;
+}
+// For the URL: "field.key-slot.key-slot" (or "field.none") for the colour-by field's picks, or null when they are automatic.
+export function ckParam() { const f = colorField(), p = picks.get(f); return p ? `${f}.${picksText(p)}` : null; }
+// Only when the export opens (a link): Back and Forward never change your picks.
+let linkOpen = false;
+export function applyCk(txt) {
+  if (!linkOpen) return;
+  const i = (txt || '').indexOf('.'); if (i < 0) return;
+  const f = txt.slice(0, i);
+  if (!COLOR_FIELDS.some(x => x[0] === f && f !== 'none')) return;
+  const p = parsePicks(f, txt.slice(i + 1)); if (!p) return;
+  if (JSON.stringify(p) !== JSON.stringify(picks.get(f) || null)) { picks.set(f, p); savePicks(f); changed(f); }
+  if (f !== 'artist' && S.tlBy !== f) { S.tlBy = f; store.set('tlBy', f); }
+}
+
+// A new export (or the first load): home colours from all of it, and the picks saved for this export.
+export function assignColors() {
+  fstate.clear(); picks = new Map();
+  for (const [f] of COLOR_FIELDS) { if (f === 'none') continue; const p = parsePicks(f, store.get(`ck:${S.id}:${f}`, '')); if (p) picks.set(f, p); }
+  cgen++; S.tlHide = new Set(); linkOpen = true;
+  S.colorOf = fieldColors('artist');
+}
+// The top eight music artists by time in the current scope.
+export const topArtists = (idx = S.idx, n = 8) => topKeys('artist', idx, n);
+export function scopeColors() { linkOpen = false; cgen++; S.colorOf = fieldColors('artist'); }
+// The coloured values of a field that have listening in scope, biggest first.
+export function colouredKeys(f) {
+  const cm = fieldColors(f); if (!cm.size) return [];
+  const v = S.v, col = v.dims[f].col, idx = S.idx, ms = new Map([...cm.keys()].map(k => [k, 0]));
+  for (let j = 0; j < idx.length; j++) { const k = col[idx[j]]; const x = ms.get(k); if (x !== undefined) ms.set(k, x + v.ms[idx[j]]); }
+  return [...ms].filter(x => x[1] > 0).sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(x => x[0]);
 }
 
 // The colour slot (1-8, 0 for grey) of an artist, or of the artist an album or song is by.
 export const artistOf = (dk, k) => (dk === 'artist' ? k : dk === 'album' ? S.ds.trackCols.albumArtist[k] : S.ds.trackCols.songArtist[k]);
-export const slotFor = (dk, k) => S.colorOf.get(artistOf(dk, k)) || 0;
-// The colour slot (1-8, 0 for none) of any value of any dimension, for charts that split by that dimension.
-// Shared contract between pages; the colour picker fills in the non-artist cases.
+// The colour slot (1-8, 0 for none) of any value of any dimension. Shared contract between pages:
+// - artist: its colour (automatic or picked);
+// - album, song: its own colour when the timeline is coloured by that field, else its artist's;
+// - any other dimension: its picked colour if that field has picks, else its automatic one (the top eight in scope).
 export function colorSlot(dim, key) {
-  if (dim === 'artist' || dim === 'album' || dim === 'song') return slotFor(dim, key);
-  return 0;
+  if (!S.v) return 0;
+  if (dim === 'artist') return S.colorOf.get(key) || 0;
+  if ((dim === 'album' || dim === 'song') && S.tlBy !== dim) return S.colorOf.get(artistOf(dim, key)) || 0;
+  return fieldColors(dim).get(key) || 0;
 }
+export const slotFor = colorSlot;
+// Row swatches for a table of dk: shown when they mean the colour on the timeline (or the artist colours when the
+// timeline is plain or by artist), left out otherwise so a platform's colour is never read as an artist's.
+export const swatchFor = (dk) => (S.tlBy === 'none' || S.tlBy === 'artist' || S.tlBy === dk ? (k) => colorSlot(dk, k) : undefined);
 
 // ---- filtering ----
 export function refresh() { S.idx = mask(S.v, S.f); gcache.clear(); S.span = span(); scopeColors(); }

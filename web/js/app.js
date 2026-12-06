@@ -4,7 +4,7 @@ import { derive, mask, groupBy, ranked, summary, emptyFilters, civil, daysFrom, 
 import { el, tip, dataTable, fmtInt, fmtDuration } from './charts.js';
 import { MONTHS } from './data.js';
 import { echarts, resizeAll, TEST, chartCount } from './viz.js';
-import { S, act, $, store, DEFAULT_TZ, FALLBACK_TZ, ENT, refresh, assignColors, rangeName, words, cap, fromTo, shortDay, stepPlan, hasPlays } from './core.js';
+import { S, act, $, store, DEFAULT_TZ, FALLBACK_TZ, ENT, refresh, assignColors, ckParam, applyCk, rangeName, words, cap, fromTo, shortDay, stepPlan, hasPlays } from './core.js';
 import { overviewPage } from './overview.js';
 import { explorePage } from './explore.js';
 import { yearsPage } from './years.js';
@@ -240,7 +240,8 @@ function hashFor(route = S.route, f = S.f) {
   if (route.sort) o.sort = `${route.sort.col}.${route.sort.dir}`;
   if (route.group) o.group = route.group;
   if (route.sel?.length) o.sel = route.sel.map(s => `${s.dk}.${s.key}`).join(',');
-  if (Object.keys(o).some(x => f.sets[x] || x[0] === '-' || x === 'sel') || route.id != null) o.d = S.id;
+  const ck = S.v ? ckParam() : null; if (ck) o.ck = ck; // picked colours (keys are this export's ids)
+  if (Object.keys(o).some(x => f.sets[x] || x[0] === '-' || x === 'sel' || x === 'ck') || route.id != null) o.d = S.id;
   const q = new URLSearchParams(o).toString();
   const path = route.page === 'overview' ? '/' : `/${route.page}${route.id != null ? `/${route.id}` : ''}`;
   return `#${path}${q ? `?${q}` : ''}`;
@@ -284,6 +285,7 @@ function readHash() {
     else if (DETAIL.has(dk) && /^\d+$/.test(key || '') && +key < S.v.dims[dk].size) route.sel.push({ dk, key: +key });
   }
   S.route = route;
+  if (sameData && p.get('ck')) applyCk(p.get('ck'));
 }
 let lastSeen = '', badLink = false;
 const onNav = () => {
@@ -386,7 +388,7 @@ Object.assign(act, { render, go, toggle, exclude, setRange, open, say, clearFilt
 let gen = 0, frame = 0, timer = 0, lastFilters = null, waiters = [], pendingOpts = {};
 function filterKey() { return JSON.stringify([S.f.from, S.f.to, [...S.f.kinds].sort(), Object.entries(S.f.sets).filter(([, x]) => x.size).map(([k, x]) => [k, [...x].sort()]), Object.entries(S.f.not).filter(([, x]) => x.size).map(([k, x]) => [k, [...x].sort()])]); }
 let lastView = '';
-const viewKey = () => `${S.metric}|${S.thr}|${S.tz}|${JSON.stringify(S.route.sort)}|${S.route.group || ''}|${S.tlBy}|${S.tlScale}`;
+const viewKey = () => `${S.metric}|${S.thr}|${S.tz}|${JSON.stringify(S.route.sort)}|${S.route.group || ''}|${S.tlBy}|${S.tlScale}|${S.tlOther}|${S.ckv}`;
 function afterRender(fn) { if (S.pending) waiters.push(fn); else fn(); }
 function render(opts = {}) {
   if (!S.v) return;

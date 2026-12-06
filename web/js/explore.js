@@ -1,40 +1,38 @@
 // The Artists, Albums and Songs pages: a summary line, listening over the range, and a table of every one.
-import { S, act, totals, fromTo, isPlays, valOf, tipFor, pct, durUnit, unitFor, buckets, series, words, cap, shortDay, prevRange, cached, rangeName, plural, copyFilters, fmtChange, slotFor, perDayChange, artistOf, topArtists } from './core.js';
+import { S, act, totals, fromTo, isPlays, valOf, tipFor, pct, durUnit, unitFor, buckets, series, words, cap, shortDay, prevRange, cached, rangeName, plural, copyFilters, fmtChange, perDayChange, artistOf, colouredKeys, fieldColors, otherName, swatchFor, store } from './core.js';
 import { el, fmtInt, fmtDuration } from './charts.js';
 import { mask, groupBy, isoDay, ranked } from './data.js';
 import { grid } from './table.js';
 import { timeline, tlControls } from './timeline.js';
+import { syncPicker } from './colorpick.js';
 import { rowsOf } from './detail.js';
 
 
-// The timeline's bars split into bands: the scope's coloured top artists (in their own colours) or its platforms
-// (the most-used seven in slots 1-7), each with one grey band for everyone else. Bands sum to the totals.
+// The timeline's bars split into bands: the field's coloured values in scope (automatic or picked, in their own
+// colours) and one grey band for the rest. Bands sum to the totals. share: the coloured values' part of the total.
 function bands(by, bk, total) {
-  const v = S.v, idx = S.idx, n = bk.list.length, plays = isPlays();
-  let keys, col, nameOf, slotOf;
-  if (by === 'artist') { keys = topArtists().filter(k => S.colorOf.has(k)); col = v.dims.artist.col; nameOf = (k) => v.dims.artist.name(k); slotOf = (k) => S.colorOf.get(k); }
-  else {
-    const d = v.dims.platform, g = totals('platform');
-    keys = ranked(g, 'ms').filter(k => g.ms[k] > 0).slice(0, 7); col = d.col; nameOf = (k) => d.name(k); slotOf = (k) => keys.indexOf(k) + 1;
-  }
-  if (!keys.length) return null;
+  const v = S.v, idx = S.idx, n = bk.list.length, plays = isPlays(), d = v.dims[by], col = d.col;
+  const keys = colouredKeys(by), cm = fieldColors(by);
   const pos = new Map(keys.map((k, i) => [k, i])), vals = keys.map(() => new Float64Array(n));
-  for (let j = 0; j < idx.length; j++) {
+  if (keys.length) for (let j = 0; j < idx.length; j++) {
     const i = idx[j], p = pos.get(col[i]); if (p === undefined) continue;
     const b = bk.keyOf(i); if (b < 0 || b >= n) continue;
     vals[p][b] += plays ? (v.ms[i] >= S.thr ? 1 : 0) : v.ms[i];
   }
-  const rest = new Float64Array(n); for (let b = 0; b < n; b++) { let t = total[b]; for (const x of vals) t -= x[b]; rest[b] = Math.max(0, t); }
+  let all = 0, coloured = 0;
+  const rest = new Float64Array(n); for (let b = 0; b < n; b++) { let t = total[b]; all += t; for (const x of vals) t -= x[b]; rest[b] = Math.max(0, t); coloured += total[b] - rest[b]; }
   // in slot order, the palette's validated neighbour order, so touching bands always stay tellable apart
-  const out = keys.map((k, i) => ({ slot: slotOf(k), name: nameOf(k), vals: vals[i] })).sort((x, y) => x.slot - y.slot);
-  if (rest.some(x => x > 0)) out.push({ slot: 0, name: by === 'artist' ? 'Everyone else' : 'Other platforms', vals: rest });
-  return out;
+  const out = keys.map((k, i) => ({ key: k, slot: cm.get(k), name: d.name(k), vals: vals[i], off: S.tlHide.has(k) })).sort((x, y) => x.slot - y.slot);
+  const hasRest = rest.some(x => x > 0);
+  if (hasRest) out.push({ slot: 0, key: null, name: otherName(by), vals: rest });
+  return { bands: out, share: all > 0 ? coloured / all : 0, hasRest, none: !keys.length };
 }
 
 export const explorePage = (dk) => {
   let tl = null, partOf = () => null, ht = 0;
   const selKey = () => (S.route.sel?.[0]?.dk === dk ? S.route.sel[0].key : null);
-  const showPart = (k) => tl?.setPart(partOf(k), k == null ? 0 : slotFor(dk, k), k == null ? undefined : S.v.dims[dk].name(k));
+  const partSlot = (k) => (k == null ? 0 : swatchFor(dk)?.(k) ?? 0);
+  const showPart = (k) => tl?.setPart(partOf(k), partSlot(k), k == null ? undefined : S.v.dims[dk].name(k));
   return {
   mount(root) {
     root.replaceChildren(
@@ -74,18 +72,33 @@ export const explorePage = (dk) => {
       : `No ${w[`${dk}s`]} in this selection.`;
     // timeline: all listening in grey (or split by artist or platform), the open or hovered row's part in colour
     document.getElementById('etlhead').replaceChildren(tlControls(`e${dk}`));
+    syncPicker();
     const bk = buckets(...S.span), sr = series(S.idx, bk), u = unitFor(Math.max(...sr.ms));
     partOf = (k) => (k == null ? null : series(rowsOf(dk, k), bk).val);
-    const sk = selKey(), stack = S.tlBy === 'none' ? null : bands(S.tlBy, bk, sr.val);
+    const sk = selKey(), bd = S.tlBy === 'none' ? null : bands(S.tlBy, bk, sr.val);
+    // "Everyone else": drawn on the share scale unless the coloured values are under a quarter of listening, when
+    // the grey would swamp them; clicking it in the key overrides that either way.
+    let other = true, otherNote = null;
+    if (bd) {
+      const small = bd.share < 0.25, word = isPlays() ? 'plays' : 'listening';
+      other = S.tlOther === 'show' || (S.tlOther === 'auto' && S.tlScale === 'share' && !small);
+      if (bd.none) otherNote = 'none of the coloured ones are in this selection';
+      else if (!other && bd.hasRest) otherNote = S.tlOther === 'auto' && S.tlScale === 'share' ? `on their own scale: the coloured ones are ${pct(bd.share)} of ${word}` : 'on their own scale';
+    }
+    const onKey = (key, fk, on, name) => {
+      if (key == null) { S.tlOther = on ? 'show' : 'hide'; store.set('tlOther', S.tlOther); } else if (on) S.tlHide.delete(key); else S.tlHide.add(key);
+      S.ckv++; act.say(`${name} ${on ? 'shown' : 'hidden'} in the bars.`);
+      act.render({ quiet: true, keepPanel: true, fk });
+    };
     const fmtV = (x) => (isPlays() ? `${fmtInt(x)} ${x === 1 ? 'play' : 'plays'}` : fmtDuration(x));
     tl = timeline(document.getElementById('etl'), {
-      list: bk.list, g: bk.g, total: sr.val, part: partOf(sk), slot: sk == null ? 0 : slotFor(dk, sk), partName: sk == null ? null : d.name(sk),
-      scale: S.tlScale, stack, label: `Listening by ${bk.g}`, bounds: S.span,
+      list: bk.list, g: bk.g, total: sr.val, part: partOf(sk), slot: partSlot(sk), partName: sk == null ? null : d.name(sk),
+      scale: S.tlScale, stack: bd?.bands || null, other, otherNote, onKey, label: `Listening by ${bk.g}`, bounds: S.span,
       fmt: (x) => (isPlays() ? `${fmtInt(x)} plays` : u.fmt(x / u.div)),
       tipLines: (i) => {
         const o = tl?.o, extra = [];
         if (o?.part) extra.push([fmtV(o.part[i]), `${o.partName}${sr.val[i] > 0 ? `, ${pct(o.part[i] / sr.val[i])} of this ${bk.g}` : ''}`]);
-        else if (o?.stack) for (const x of o.stack) if (x.vals[i] > 0) extra.push([fmtV(x.vals[i]), x.name]);
+        else if (o?.stack) for (const x of o.stack) if (x.vals[i] > 0) extra.push([fmtV(x.vals[i]), `${x.name}${(x.slot ? x.off : o.other === false) ? ' (hidden)' : ''}`]);
         return tipFor(bk.list[i].label, sr.ms[i], sr.pl[i], [...extra, ['Drag across bars to pick a range, or click one to zoom']]);
       },
       onRange: (x, y) => act.setRange(x, y),
@@ -132,14 +145,14 @@ export const explorePage = (dk) => {
       const order = new Map([...byA.keys()].sort((x, y) => valOf(ga.ms[y], ga.plays[y]) - valOf(ga.ms[x], ga.plays[x]) || x - y).map((a2, i) => [a2, i]));
       group = {
         of: (k) => artistOf(dk, k), order: (gk) => order.get(gk),
-        head: (gk) => { const x = byA.get(gk); return { name: v.dims.artist.name(gk), slot: S.colorOf.get(gk) || 0, note: plural(x.n, w[dk], w[`${dk}s`]), vals: { ms: u2.fmt(x.ms), plays: fmtInt(x.plays), share: pct(isPlays() ? x.plays / (totPl || 1) : x.ms / (totMs || 1)) } }; },
+        head: (gk) => { const x = byA.get(gk); return { name: v.dims.artist.name(gk), slot: S.tlBy === 'none' || S.tlBy === 'artist' ? S.colorOf.get(gk) || 0 : 0, note: plural(x.n, w[dk], w[`${dk}s`]), vals: { ms: u2.fmt(x.ms), plays: fmtInt(x.plays), share: pct(isPlays() ? x.plays / (totPl || 1) : x.ms / (totMs || 1)) } }; },
       };
     }
     const groupBtn = dk === 'artist' ? null : el('button', { type: 'button', class: 'btn sm quiet', 'aria-pressed': String(grouped), 'data-fk': `t-${dk}:group` }, `Group by ${w.artist}`);
     if (groupBtn) groupBtn.onclick = () => { S.route.group = grouped ? null : 'artist'; act.render({ quiet: true, keepPanel: true, fk: `t-${dk}:group` }); };
     const cols = [
       { id: 'rank', kind: 'rank', label: '#', hidden: sort.col !== metricCol || sort.dir !== 'desc' },
-      { id: 'name', kind: 'text', primary: true, label: cap(w[dk]), get: (k) => d.name(k).toLowerCase(), fmt: (k) => d.name(k), sub: d.sub && !grouped ? (k) => d.sub(k) : null, swatch: S.tlBy === 'platform' ? undefined : (k) => slotFor(dk, k), csv: (k) => d.name(k) },
+      { id: 'name', kind: 'text', primary: true, label: cap(w[dk]), get: (k) => d.name(k).toLowerCase(), fmt: (k) => d.name(k), sub: d.sub && !grouped ? (k) => d.sub(k) : null, swatch: swatchFor(dk), csv: (k) => d.name(k) },
       ...(d.sub ? [{ id: 'by', kind: 'text', label: 'Artist', hidden: true, get: (k) => d.sub(k), fmt: (k) => d.sub(k), csv: (k) => d.sub(k) }] : []),
       { id: 'ms', kind: isPlays() ? 'num' : 'bar', label: 'Time', unit: u2.name, get: (k) => g.ms[k], fmt: (k) => u2.fmt(g.ms[k]), csv: (k) => (g.ms[k] / 3.6e6).toFixed(2), csvLabel: 'Hours' },
       { id: 'plays', kind: isPlays() ? 'bar' : 'num', label: 'Plays', get: (k) => g.plays[k], fmt: (k) => fmtInt(g.plays[k]), csv: (k) => g.plays[k] },
