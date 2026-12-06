@@ -77,7 +77,7 @@ export function heatmap(host, { rows, cols, colNames, values, fmt, tipLines, onC
     if (fn) { const b = el('button', { type: 'button', class: 'hbtn', tabindex: -1, 'aria-label': aria, 'data-fk': `${fk}:${scope}:${text}` }, text); b.onclick = fn; th.append(b); } else th.textContent = text;
     return th;
   };
-  cols.forEach((c, j) => head.append(hdr(c, 'colh', 'col', onCol && (() => onCol(j)), `Filter by ${colNames ? colNames[j] : c}`)));
+  cols.forEach((c, j) => { const th = hdr(c, 'colh', 'col', onCol && (() => onCol(j)), `Filter by ${colNames ? colNames[j] : c}`); if (!c && colNames) th.append(el('span', { class: 'sr' }, colNames[j])); head.append(th); });
   const thead = el('thead'); thead.append(head); table.append(thead);
   const body = el('tbody'); table.append(body);
   rows.forEach((r, i) => {

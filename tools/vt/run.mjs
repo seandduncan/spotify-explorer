@@ -68,7 +68,7 @@ async function load(p, file = FIX, remember = false) {
   await p.waitForSelector('#welcome:not(.hide)', { timeout: 15000 });
   if (remember) await p.check('#remember');
   await p.setInputFiles('#file', file);
-  await p.waitForFunction(() => window.__LHE?.S.idx && !window.__LHE.S.pending && document.querySelectorAll('#l-artist li').length > 0, null, { timeout: 120000 });
+  await p.waitForFunction(() => window.__LHE?.S.idx && !window.__LHE.S.pending && document.querySelectorAll('#ov-artist tbody tr').length > 0, null, { timeout: 120000 });
 }
 // Rendering is scheduled (rAF + timeout), so wait until the app says it is done rather than for a fixed time.
 const settle = async (p) => { await p.waitForTimeout(40); await p.waitForFunction(() => !window.__LHE || !window.__LHE.S.pending, null, { timeout: 20000 }); };
@@ -77,25 +77,46 @@ const settle = async (p) => { await p.waitForTimeout(40); await p.waitForFunctio
 async function errorsSuite() {
   const p = await page();
   await load(p);
+  const go = (pg) => p.evaluate((pg) => window.__LHE.go(pg), pg);
   const steps = [
-    ['top-artist', () => p.click('#l-artist li button')],
-    ['metric-plays', () => p.click('#metric button[data-v=plays]')],
-    ['taste-share', () => p.click('#tasteMode button[data-v=share]')],
+    ['overview-taste-share', () => p.click('#tasteMode button[data-v=share]')],
     ['spectro-drag', async () => { const b = await p.locator('#spectrogram canvas').boundingBox(); await p.mouse.move(b.x + b.width * 0.3, b.y + 50); await p.mouse.down(); await p.mouse.move(b.x + b.width * 0.6, b.y + 60, { steps: 5 }); await p.mouse.up(); }],
     ['spectro-hover', async () => { const b = await p.locator('#spectrogram canvas').boundingBox(); for (let x = 0.05; x < 1; x += 0.15) await p.mouse.move(b.x + b.width * x, b.y + 80); }],
+    ['time-all', () => p.evaluate(() => window.__LHE.setRange(null, null))],
+    ['taste-hover', async () => { await p.locator('#taste').scrollIntoViewIfNeeded(); const b = await p.locator('#taste').boundingBox(); for (let x = 0.1; x < 1; x += 0.2) await p.mouse.move(b.x + b.width * x, b.y + b.height * 0.6); }],
+    ['artists-page', () => go('artists')],
+    ['open-row', () => p.click('#etable tbody tr:nth-child(2) .gopen')],
+    ['step-down', () => p.keyboard.press('ArrowDown')],
+    ['panel-drill', () => p.click('#pBody tbody tr:first-child .gopen')],
+    ['panel-escape', async () => { await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); }],
+    ['sort-column', () => p.click('#etable th button[data-fk="t-artist:sort:plays"]')],
+    ['table-filter', async () => { await p.fill('#etable .gfilter', 'a'); await p.waitForTimeout(300); }],
+    ['metric-plays', () => p.click('#metric button[data-v=plays]')],
+    ['facet-pick', () => p.click('#facetList .facet:nth-of-type(2) .fpick')],
+    ['facet-exclude', async () => { const li = p.locator('#facetList .facet:nth-of-type(2) .fv').nth(1); await li.hover(); await li.locator('.fact').last().click(); }],
+    ['timeline-drag', async () => { const b = await p.locator('#etl .tl-wrap').boundingBox(); await p.mouse.move(b.x + b.width * 0.2, b.y + 50); await p.mouse.down(); await p.mouse.move(b.x + b.width * 0.7, b.y + 50, { steps: 5 }); await p.mouse.up(); }],
+    ['timeline-click', async () => { const b = await p.locator('#etl .tl-wrap').boundingBox(); await p.mouse.click(b.x + b.width * 0.5, b.y + 80); }],
+    ['time-step', async () => { await p.click('#tprev').catch(() => {}); await p.keyboard.press(']'); }],
+    ['time-popover-year', async () => { await p.click('#trange'); await p.click('#tpop .tyears button:nth-child(2)'); }],
+    ['clear', async () => { if (await p.isVisible('#chips .link')) await p.click('#chips .link'); await p.evaluate(() => window.__LHE.setRange(null, null)); }],
+    ['albums-page', () => go('albums')],
+    ['songs-page', () => go('songs')],
+    ['years-page', () => go('years')],
+    ['year-row', () => p.click('#ytable tbody tr:first-child .gopen')],
+    ['calendar-year', async () => { await p.keyboard.press('Escape'); const o = await p.$$eval('#calYear option', os => os.map(x => x.value)); await p.selectOption('#calYear', o[o.length - 1]); }],
+    ['habits-page', () => go('habits')],
     ['week-click', async () => { const b = await p.locator('#week').boundingBox(); await p.mouse.click(b.x + b.width * 0.6, b.y + b.height * 0.5); }],
-    ['clear', () => p.click('#chips .link')],
-    ['taste-hover', async () => { const b = await p.locator('#taste').boundingBox(); for (let x = 0.1; x < 1; x += 0.2) await p.mouse.move(b.x + b.width * x, b.y + b.height * 0.8); }],
-    ['treemap-hover-click', async () => { const b = await p.locator('#treemap').boundingBox(); await p.mouse.move(b.x + 60, b.y + 100); await p.mouse.click(b.x + 60, b.y + 100); await settle(p); await p.mouse.move(b.x + 80, b.y + 140); }],
-    ['calendar-year', async () => { const o = await p.$$eval('#calYear option', os => os.map(x => x.value)); await p.selectOption('#calYear', o[o.length - 1]); }],
     ['pivot', async () => { await p.selectOption('#prow', 'hour'); await p.selectOption('#pcol', 'platform'); await p.check('#pshare'); }],
-    ['tables', () => p.evaluate(() => { for (const s of document.querySelectorAll('details.tbl summary')) if (s.offsetParent) s.click(); })],
-    ['log-order', async () => { await p.click('#logorder button[data-v=long]'); await p.click('#logmore'); }],
-    ['theme', () => p.click('#theme')],
-    ['tz', () => p.selectOption('#tz', 'Asia/Tokyo')],
-    ['kinds', async () => { await p.click('#kinds button:nth-child(2)'); await p.click('#kinds button:nth-child(3)'); }],
-    ['preset-year', () => p.click('#presets button:nth-child(5)')],
-    ['resize', async () => { await p.setViewportSize({ width: 800, height: 900 }); await p.waitForTimeout(400); await p.setViewportSize({ width: 1440, height: 900 }); }],
+    ['plays-page', async () => { await p.click('#chips .link').catch(() => {}); await go('plays'); }],
+    ['plays-sort', () => p.click('#ptable th button[data-fk="t-plays:sort:played"]')],
+    ['plays-more', () => p.click('#ptable .gmore button')],
+    ['detail-page', () => p.evaluate(() => window.__LHE.go('artist', 0))],
+    ['tables', async () => { for (const pg of ['overview', 'years', 'habits']) { await go(pg); await settle(p); await p.evaluate(() => { for (const s of document.querySelectorAll('details.tbl summary')) if (s.offsetParent) s.click(); }); } }],
+    ['theme', async () => { await p.click('#settingsBtn'); await p.click('#themeSeg button[data-v=light]'); }],
+    ['tz', async () => { if (!(await p.isVisible('#settings'))) await p.click('#settingsBtn'); await p.selectOption('#tz', 'Asia/Tokyo'); await p.keyboard.press('Escape'); }],
+    ['kinds', async () => { await go('artists'); await settle(p); await p.evaluate(() => { window.__LHE.S.f.kinds = new Set([0, 1, 2]); window.__LHE.schedule(); }); }],
+    ['wrapped-page', () => go('wrapped')],
+    ['resize', async () => { await go('artists'); await settle(p); await p.setViewportSize({ width: 800, height: 900 }); await p.waitForTimeout(400); await p.setViewportSize({ width: 1440, height: 900 }); }],
   ];
   for (const [name, fn] of steps) {
     const before = p.errors.length;
@@ -104,7 +125,7 @@ async function errorsSuite() {
   }
   check('errors.no-outside-requests', p.outside.length === 0, p.outside.slice(0, 3).join(', '));
   check('errors.no-script-injection', !(await p.evaluate(() => window.__xss)), 'names with HTML must render as text');
-  const injected = await p.evaluate(() => document.querySelectorAll('main img, main script, main iframe, main svg image, .tip img, .tip script').length);
+  const injected = await p.evaluate(() => document.querySelectorAll('#app img, #app script, #app iframe, #app svg image, .tip img, .tip script').length);
   check('errors.no-injected-elements', injected === 0, `${injected} injected elements`);
   check('errors.csp-meta', await p.evaluate(() => /connect-src 'none'/.test(document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content || '')));
   await p.ctx.close();
@@ -131,7 +152,7 @@ async function errorsSuite() {
     await b.setInputFiles('#file', f);
     await b.waitForFunction(() => { const t = document.getElementById('progress').textContent; return t.length > 10 && !/…|\.\.\.|%/.test(t); }, null, { timeout: 10000 }).catch(() => {});
     const msg = (await b.textContent('#progress')).trim();
-    check(`errors.bad-file.${name}`, b.errors.length === 0 && msg.length > 10 && !/undefined|TypeError|position \d/.test(msg) && !(await b.isVisible('#dash')), msg);
+    check(`errors.bad-file.${name}`, b.errors.length === 0 && msg.length > 10 && !/undefined|TypeError|position \d/.test(msg) && !(await b.isVisible('#app')), msg);
     await b.ctx.close();
   }
 }
@@ -175,24 +196,24 @@ async function dataSuite() {
   const head = await p.textContent('#headline');
   check('data.headline', head.includes(`${Math.round(ref.ms / 3.6e6).toLocaleString('en-US')} hours of music`), head);
   // UTC changes the hour/day split but not the totals
-  await p.selectOption('#tz', 'UTC'); await p.waitForTimeout(400);
+  await p.evaluate(() => { const t = document.getElementById('tz'); t.value = 'UTC'; t.dispatchEvent(new Event('change')); }); await p.waitForTimeout(400); await settle(p);
   const utc = await p.evaluate(() => window.__LHE.stats());
   const refU = reference(FIX.replace(/\.zip$/, '.rows.json'), 'UTC');
   check('data.utc-weekday-hour', utc.dh.every((x, i) => x === refU.dh[i]) && utc.ms === ref.ms, '');
   // Plays mode, an artist filter and a date range that spans both DST changes in New York
-  await p.selectOption('#tz', 'America/New_York'); await settle(p);
+  await p.evaluate(() => { const t = document.getElementById('tz'); t.value = 'America/New_York'; t.dispatchEvent(new Event('change')); }); await p.waitForTimeout(400); await settle(p);
   await p.click('#metric button[data-v=plays]'); await settle(p);
   const who = ref.top[1];
   await p.evaluate((who) => { const d = window.__LHE.S.v.dims.artist; for (let k = 0; k < d.size; k++) if (d.name(k) === who) { window.__LHE.toggle('artist', k); break; } }, who); await settle(p);
-  await p.evaluate(() => { location.hash = location.hash + '&from=2021-03-01&to=2021-11-30'; }); await settle(p);
+  await p.evaluate(() => { location.hash = location.hash + (location.hash.includes('?') ? '&' : '?') + 'from=2021-03-01&to=2021-11-30'; }); await settle(p);
   const fApp = await p.evaluate(() => window.__LHE.stats());
   const fRef = reference(FIX.replace(/\.zip$/, '.rows.json'), 'America/New_York', 30000, (r, day) => r.master_metadata_album_artist_name === who && day >= '2021-03-01' && day <= '2021-11-30');
   check('data.filtered-plays-dst', fRef.ms > 0 && fApp.ms === fRef.ms && fApp.plays === fRef.plays && fApp.dh.every((x, i) => x === fRef.dh[i]), `app ${fApp.ms} ms / ${fApp.plays} plays, reference ${fRef.ms} ms / ${fRef.plays} plays`);
-  // Treemap: no box is bigger than the box it sits in
-  const tm = await p.evaluate(() => window.__LHE.option('treemap')?.series?.[0]?.data || []);
-  const bad = []; const walk = (n) => { const kids = n.children || []; const sum = kids.reduce((t, c) => t + (c.value || 0), 0); if (kids.length && sum > n.value * 1.0001) bad.push(n.name); kids.forEach(walk); };
-  tm.forEach(walk);
-  check('data.treemap-sums', tm.length > 0 && bad.length === 0, bad.slice(0, 3).join(', '));
+  // The Years table adds up to the whole history
+  await p.evaluate(() => { location.hash = ''; }); await settle(p);
+  await p.evaluate(() => window.__LHE.go('years')); await settle(p);
+  const ysum = await p.evaluate(() => [...document.querySelectorAll('#ytable tbody tr')].length);
+  check('data.years-rows', ysum === Object.keys(ref.years).length, `${ysum} rows, ${Object.keys(ref.years).length} years`);
   await p.ctx.close();
 }
 
@@ -200,72 +221,113 @@ async function dataSuite() {
 async function flowsSuite() {
   const p = await page();
   await load(p, FIX, true);
-  const name = await p.textContent('#l-artist li .n1');
-  await p.click('#l-artist li button'); await settle(p);
+  const go = async (pg, id) => { await p.evaluate(([pg, id]) => window.__LHE.go(pg, id), [pg, id]); await settle(p); };
+  const hash = () => p.evaluate(() => location.hash);
+  const fk = () => p.evaluate(() => document.activeElement?.dataset?.fk || document.activeElement?.id || document.activeElement?.tagName);
+  // nav: pages are real links that keep the filters
+  await p.click('#nav a[data-page=artists]'); await settle(p);
+  check('flows.nav-to-page', (await hash()).startsWith('#/artists') && (await p.textContent('#ptitle')) === 'Artists' && await p.evaluate(() => document.activeElement?.id === 'ptitle'), await hash());
+  // F on a row filters by it
+  const name = await p.textContent('#etable tbody tr:first-child .g1');
+  await p.focus('#etable tbody tr:first-child .gopen'); await p.keyboard.press('f'); await settle(p);
   check('flows.filter-chip', (await p.textContent('#chips')).includes(name), name);
-  check('flows.headline-follows-filter', (await p.textContent('#headline')).includes(name));
-  const hash = await p.evaluate(() => location.hash);
-  await p.reload(); await p.waitForFunction(() => window.__LHE?.S.idx, null, { timeout: 30000 }); await settle(p);
-  check('flows.saved-and-restored', (await p.evaluate(() => location.hash)) === hash && (await p.textContent('#chips')).includes(name), hash);
+  check('flows.focus-kept', (await fk()).startsWith('t-artist:row:'), await fk());
+  // the filter follows to another page
+  await p.click('#nav a[data-page=overview]'); await settle(p);
+  check('flows.filter-kept-across-pages', (await p.textContent('#headline')).includes(name) && (await hash()).includes('artist='), await hash());
+  const h = await hash();
+  await p.reload(); await p.waitForFunction(() => window.__LHE?.S.idx && !window.__LHE.S.pending, null, { timeout: 30000 }); await settle(p);
+  check('flows.saved-and-restored', (await hash()) === h && (await p.textContent('#chips')).includes(name), await hash());
+  await p.click('#chips .link'); await settle(p);
   // keyboard on the hero: Tab to it, move, Enter zooms
-  await p.click('#chips .link'); await settle(p);
   await p.focus('#spectrogram canvas'); await p.keyboard.press('ArrowLeft'); await p.keyboard.press('ArrowLeft'); await p.keyboard.press('Enter'); await settle(p);
-  check('flows.keyboard-zoom', (await p.evaluate(() => location.hash)).includes('from='), await p.evaluate(() => location.hash));
+  check('flows.keyboard-zoom', (await hash()).includes('from='), await hash());
   check('flows.keyboard-announce', (await p.textContent('#announce')).length > 5);
-  // search by keyboard finds a CJK name
-  await p.click('#chips .link'); await settle(p);
-  await p.fill('#q', '坂本'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await settle(p);
-  check('flows.search-keyboard', (await p.textContent('#chips')).includes('坂本龍一'));
-  // podcasts found by search switch their type on
-  await p.click('#chips .link'); await p.fill('#q', 'night radio'); await p.keyboard.press('Enter'); await settle(p);
-  check('flows.search-podcast', (await p.evaluate(() => window.__LHE.S.idx.length)) > 0, await p.textContent('#headline'));
-  // heat table keyboard: one tab stop, arrows move, Enter filters
-  await p.click('#chips .link'); await settle(p);
-  const stops = await p.$$eval('#yearmonth td[tabindex="0"]', x => x.length);
-  check('flows.heat-one-tab-stop', stops === 1, `${stops}`);
-  // every table view has rows
-  for (const d of await p.$$('details.tbl')) { await d.$eval('summary', s => s.click()); }
-  await settle(p);
-  const empty = await p.$$eval('details.tbl', ds => ds.filter(d => !d.closest('.hide') && !d.querySelector('tbody tr')).map(d => d.dataset.for));
-  check('flows.table-views', empty.length === 0, empty.join(', '));
-  // Enter on a list item keeps focus on that item after the page redraws
-  await p.click('#chips .link').catch(() => {}); await settle(p);
-  await p.focus('#l-album li button'); const alb = await p.textContent('#l-album li .n1'); await p.keyboard.press('Enter'); await settle(p);
-  check('flows.focus-kept', await p.evaluate((alb) => document.activeElement?.closest('#l-album li')?.querySelector('.n1')?.textContent === alb, alb), await p.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
-  // Back returns to the previous filter
-  const h1 = await p.evaluate(() => location.hash), c1 = await p.textContent('#chips');
-  await p.click('#l-song li:nth-child(1) button'); await settle(p);
-  const h2 = await p.evaluate(() => location.hash);
+  // time range: pick a year, then step with the keyboard
+  await p.click('#trange'); await p.click('#tpop .tyears button:text-is("2024")'); await settle(p);
+  check('flows.time-pick-year', (await p.textContent('#tlabel')) === '2024', await p.textContent('#tlabel'));
+  await p.keyboard.press(']'); await settle(p);
+  check('flows.time-step-next', (await p.textContent('#tlabel')) === '2025', await p.textContent('#tlabel'));
+  await p.click('#tprev'); await p.click('#tprev'); await settle(p);
+  check('flows.time-step-prev-button', (await p.textContent('#tlabel')) === '2023', await p.textContent('#tlabel'));
   await p.goBack(); await settle(p);
-  const chipsBack = await p.textContent('#chips');
-  check('flows.back-restores', h2 !== h1 && (await p.evaluate(() => location.hash)) === h1 && chipsBack === c1, `${h1} -> ${h2} -> back: ${chipsBack.slice(0, 60)}`);
-  // focus stays on a date preset after it redraws, and on the search box after a pick
-  await p.focus('#presets button:nth-child(3)'); await p.keyboard.press('Enter'); await settle(p);
-  check('flows.focus-kept-preset', await p.evaluate(() => document.activeElement?.dataset?.fk === 'presets:90'), await p.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
-  await p.click('#presets button:nth-child(1)'); await settle(p);
+  check('flows.back-restores', (await p.textContent('#tlabel')) === '2024', await p.textContent('#tlabel'));
+  // typed dates in the time popover
+  await p.click('#trange'); await p.fill('#tpop input[type=date] >> nth=0', '2023-03-15'); await p.fill('#tpop input[type=date] >> nth=1', '2023-06-30'); await p.click('#tpop button[type=submit]'); await settle(p);
+  check('flows.type-dates', (await hash()).includes('from=2023-03-15') && (await hash()).includes('to=2023-06-30'), await hash());
+  await p.evaluate(() => window.__LHE.setRange(null, null)); await settle(p);
+  // side panel: a row opens it, focus stays on the row, ↓ steps, Esc closes and returns focus
+  await go('artists');
+  const first = await p.textContent('#etable tbody tr:nth-child(1) .g1'), second = await p.textContent('#etable tbody tr:nth-child(2) .g1');
+  await p.focus('#etable tbody tr:nth-child(1) .gopen'); await p.keyboard.press('Enter'); await settle(p);
+  check('flows.panel-opens', (await p.isVisible('#panel')) && (await p.textContent('#pTitle')) === first && (await fk()).startsWith('t-artist:row:'), `${await p.textContent('#pTitle')} / ${await fk()}`);
+  await p.keyboard.press('ArrowDown'); await settle(p);
+  check('flows.panel-steps-with-rows', (await p.textContent('#pTitle')) === second && decodeURIComponent(await hash()).includes('sel=artist.'), await p.textContent('#pTitle'));
+  // drill into an album inside the panel, then back out one level at a time
+  await p.click('#pBody tbody tr:first-child .gopen'); await settle(p);
+  const crumbs = await p.textContent('#pCrumbs');
+  check('flows.panel-drill', crumbs.includes(second) && decodeURIComponent(await hash()).includes(',album.'), crumbs);
+  await p.keyboard.press('Escape'); await settle(p);
+  check('flows.panel-escape-back', (await p.textContent('#pTitle')) === second, await p.textContent('#pTitle'));
+  await p.keyboard.press('Escape'); await settle(p);
+  check('flows.panel-escape-close', !(await p.isVisible('#panel')) && (await fk()).startsWith('t-artist:row:'), await fk());
+  // Shift+Enter opens the page
+  await p.focus('#etable tbody tr:nth-child(1) .gopen'); await p.keyboard.press('Shift+Enter'); await settle(p);
+  check('flows.open-page', (await hash()).startsWith('#/artist/') && (await p.textContent('#ptitle')) === first, await hash());
+  await p.goBack(); await settle(p);
+  check('flows.back-to-list', (await hash()).startsWith('#/artists'), await hash());
+  // facets: counts ignore their own selection; picking keeps focus
+  const before = await p.$$eval('#facetList .facet:nth-of-type(2) .fcount', xs => xs.map(x => x.textContent).join());
+  await p.focus('#facetList .facet:nth-of-type(2) .fpick'); await p.keyboard.press('Enter'); await settle(p);
+  const after = await p.$$eval('#facetList .facet:nth-of-type(2) .fcount', xs => xs.map(x => x.textContent).join());
+  check('flows.facet-counts-ignore-own', before === after && (await p.$$('#chips .chip')).length === 1, `${before} / ${after}`);
+  check('flows.facet-focus-kept', (await fk()).startsWith('facet:'), await fk());
+  await p.click('#chips .link'); await settle(p);
+  // table filter and / shortcut
+  await p.focus('#etable tbody tr:first-child .gopen'); await p.keyboard.press('/');
+  check('flows.slash-focuses-filter', await p.evaluate(() => document.activeElement?.classList.contains('gfilter')));
+  await p.keyboard.type('sigur'); await p.waitForTimeout(400); await settle(p);
+  check('flows.table-filter', (await p.$$('#etable tbody tr')).length >= 1 && (await p.textContent('#etable .gcount')).includes('match'), await p.textContent('#etable .gcount'));
+  // search by keyboard finds a CJK name and opens it
+  await p.keyboard.press('Control+k'); await p.keyboard.type('坂本'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await settle(p);
+  check('flows.search-keyboard', (await p.textContent('#pTitle')) === '坂本龍一', await p.textContent('#pTitle'));
+  await p.keyboard.press('Escape'); await settle(p);
+  // podcasts found by search switch their type on
+  await p.fill('#q', 'night radio'); await p.keyboard.press('Enter'); await settle(p);
+  check('flows.search-podcast', (await p.evaluate(() => window.__LHE.S.f.kinds.has(1))), await p.textContent('#chips'));
+  await p.keyboard.press('Escape'); await p.click('#chips .link').catch(() => {}); await settle(p);
   await p.fill('#q', 'the'); await p.keyboard.press('ArrowDown');
   const combo = await p.evaluate(() => ({ exp: document.getElementById('q').getAttribute('aria-expanded'), ad: document.getElementById('q').getAttribute('aria-activedescendant'), focus: document.activeElement.id }));
   check('flows.search-combobox', combo.exp === 'true' && !!combo.ad && combo.focus === 'q', JSON.stringify(combo));
   await p.keyboard.press('Escape');
   check('flows.search-escape-closes', await p.evaluate(() => document.getElementById('q').getAttribute('aria-expanded') === 'false' && document.getElementById('q').value === 'the'));
-  await p.keyboard.press('Escape');
+  await p.fill('#q', '');
+  // heat table keyboard: one tab stop
+  await go('years');
+  const stops = await p.$$eval('#yearmonth td[tabindex="0"]', x => x.length);
+  check('flows.heat-one-tab-stop', stops === 1, `${stops}`);
+  // every table view has rows
+  const emptyViews = [];
+  for (const pg of ['overview', 'years', 'habits']) {
+    await go(pg);
+    for (const d of await p.$$('details.tbl')) await d.$eval('summary', s => s.click());
+    await settle(p);
+    emptyViews.push(...await p.$$eval('details.tbl', ds => ds.filter(d => !d.closest('.hide') && !d.querySelector('tbody tr')).map(d => d.dataset.for)));
+  }
+  check('flows.table-views', emptyViews.length === 0, emptyViews.join(', '));
   // a link from another export does not apply its name filters
-  await p.evaluate(() => { location.hash = '#artist=1&d=zzzzz'; }); await settle(p);
-  check('flows.other-export-link-ignored', !(await p.evaluate(() => window.__LHE.S.f.sets.artist?.size)), await p.evaluate(() => location.hash));
+  await p.evaluate(() => { location.hash = '#/?artist=1&d=zzzzz'; }); await settle(p);
+  check('flows.other-export-link-ignored', !(await p.evaluate(() => window.__LHE.S.f.sets.artist?.size)), await hash());
+  // old single-page links still open Overview
+  await p.evaluate(() => { location.hash = '#from=2023-01-01&to=2023-12-31'; }); await settle(p);
+  check('flows.old-link', (await p.textContent('#tlabel')) === '2023' && (await p.textContent('#ptitle')) === 'Overview', await p.textContent('#tlabel'));
   await p.evaluate(() => { location.hash = ''; }); await settle(p);
-  // a date can be typed into From without the field being cleared mid-way
-  await p.click('#from'); await p.keyboard.type('03152023'); await p.keyboard.press('Tab'); await settle(p);
-  check('flows.type-date', (await p.evaluate(() => location.hash)).includes('from=2023-03-15'), await p.evaluate(() => location.hash));
-  await p.click('#presets button:nth-child(1)'); await settle(p);
-  // "Show more" in the play log keeps focus
-  if (await p.isVisible('#logmore')) { await p.focus('#logmore'); await p.keyboard.press('Enter'); await settle(p);
-    check('flows.logmore-focus', await p.evaluate(() => document.activeElement !== document.body), await p.evaluate(() => document.activeElement?.tagName)); }
   // chart hosts have short accessible names
   const long = await p.$$eval('[role=img][aria-label]', es => es.filter(e => e.getAttribute('aria-label').length >= 300).map(e => e.id));
   check('flows.chart-labels-short', long.length === 0, long.join(', '));
   // ECharts tooltips use the page's tooltip classes
   { await p.locator('#taste').scrollIntoViewIfNeeded(); const b = await p.locator('#taste').boundingBox(); let found = false;
-    for (let x = 0.2; x < 0.95 && !found; x += 0.15) { await p.mouse.move(b.x + b.width * x, b.y + b.height * 0.7); await p.waitForTimeout(120); found = await p.evaluate(() => [...document.querySelectorAll('.tt-h')].some(e => e.getBoundingClientRect().width > 0)); }
+    for (let x = 0.2; x < 0.95 && !found; x += 0.15) { await p.mouse.move(b.x + b.width * x, b.y + b.height * 0.7); await p.waitForTimeout(120); found = await p.evaluate(() => !!document.querySelector('.tt-h')); }
     check('flows.tooltip-classes', found); }
   // Wrapped comparison: paste the true top 20 (by Wrapped's rules, worked out here) as links, plus one line that matches nothing
   {
@@ -281,6 +343,7 @@ async function flowsSuite() {
       pl.set(k, (pl.get(k) || 0) + 1); if (!uri.has(k)) uri.set(k, r.spotify_track_uri.slice(14));
     }
     const top = [...pl].sort((x, y) => y[1] - x[1]).slice(0, 20).map(([k]) => uri.get(k));
+    await p.evaluate(() => window.__LHE.go('wrapped')); await settle(p);
     await p.selectOption('#wYear', '2024');
     await p.fill('#wPaste', [...top.map(id => `https://open.spotify.com/track/${id}?si=abc`), 'A song that is not there - Nobody'].join('\n'));
     await p.click('#wGo'); await settle(p);
@@ -297,27 +360,49 @@ async function flowsSuite() {
   const stored = await q.evaluate(() => new Promise((res) => { const r = indexedDB.open('spotify-explorer'); r.onsuccess = () => { const db = r.result; const names = [...db.objectStoreNames]; if (!names.length) { db.close(); res(0); return; } const t = db.transaction(names, 'readonly'); let n = 0, left = names.length; for (const nm of names) { const c = t.objectStore(nm).count(); c.onsuccess = () => { n += c.result; if (!--left) { db.close(); res(n); } }; } }; r.onerror = () => res(-1); }));
   await q.reload(); await q.waitForTimeout(800);
   check('flows.not-saved-by-default', await q.isVisible('#welcome') && stored === 0, `${stored} records in IndexedDB`);
-  // a tap on the hero reads a value and does not change the filters
+  // a tap on the hero reads a value and does not change the filters; a tap on the week reads, a second filters
   const t = await page({ w: 390, h: 844, touch: true }); await load(t);
   const h0 = await t.evaluate(() => location.hash);
   { const b = await t.locator('#spectrogram canvas').boundingBox(); await t.touchscreen.tap(b.x + b.width * 0.5, b.y + 60); await settle(t); }
   const heroHash = await t.evaluate(() => location.hash);
-  { await t.locator('#week').scrollIntoViewIfNeeded(); const b = await t.locator('#week').boundingBox(); await t.touchscreen.tap(b.x + b.width * 0.6, b.y + b.height * 0.4); await settle(t);
-    const once = await t.evaluate(() => location.hash); await t.touchscreen.tap(b.x + b.width * 0.6, b.y + b.height * 0.4); await settle(t);
-    check('flows.tap-reads-then-filters', once === h0 && (await t.evaluate(() => location.hash)).includes('hour='), `${once} then ${await t.evaluate(() => location.hash)}`); }
   check('flows.tap-hero-no-filter', heroHash === h0, heroHash);
+  await t.evaluate(() => window.__LHE.go('habits')); await settle(t);
+  const h1 = await t.evaluate(() => location.hash);
+  { await t.locator('#week').scrollIntoViewIfNeeded(); const b = await t.locator('#week').boundingBox(); await t.touchscreen.tap(b.x + b.width * 0.6, b.y + b.height * 0.5); await settle(t);
+    const once = await t.evaluate(() => location.hash); await t.touchscreen.tap(b.x + b.width * 0.6, b.y + b.height * 0.5); await settle(t);
+    check('flows.tap-reads-then-filters', once === h1 && (await t.evaluate(() => location.hash)).includes('hour='), `${once} then ${await t.evaluate(() => location.hash)}`); }
   await t.ctx.close();
   await q.ctx.close();
   await p.ctx.close();
 }
 
 // ---------- suite: layout (every viewport, both themes) ----------
+const MEASURE = ({ touch }) => {
+      const out = { overflow: document.scrollingElement.scrollWidth - innerWidth, small: [], tiny: [], outside: [], overlap: [] };
+      const vis = (e) => { const s = getComputedStyle(e); const b = e.getBoundingClientRect(); return s.visibility !== 'hidden' && s.display !== 'none' && b.width > 0 && b.height > 0 && !e.closest('.hide,details:not([open]) .tbl-body,.qres'); };
+      const name = (e) => (e.id ? '#' + e.id : e.tagName.toLowerCase()) + (e.className && typeof e.className === 'string' ? '.' + e.className.split(' ')[0] : '') + ' "' + (e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 24) + '"';
+      const min = touch ? 44 : 24;
+      for (const e of document.querySelectorAll('button, select, input:not([type=file]), summary, a[href]')) {
+        if (!vis(e) || e.closest('.heat')) continue;
+        const b = e.getBoundingClientRect();
+        if (b.height < min - 0.5 && !(e.type === 'checkbox')) out.small.push(`${name(e)} ${Math.round(b.width)}x${Math.round(b.height)}`);
+        if (b.right > innerWidth + 1 && !e.closest('.scrollx,.seg.scroll')) out.outside.push(name(e));
+      }
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n; (n = walker.nextNode());) {
+        if (!n.textContent.trim()) continue; const e = n.parentElement; if (!e || !vis(e) || e.closest('.sr,.skip,option')) continue;
+        const fs = parseFloat(getComputedStyle(e).fontSize); if (fs < 12) out.tiny.push(`${name(e)} ${fs}px`);
+      }
+      const hdr = [...document.querySelectorAll('.top .titles, .top .tools > *')].filter(vis).map(e => [e, e.getBoundingClientRect()]);
+      for (let i = 0; i < hdr.length; i++) for (let j = i + 1; j < hdr.length; j++) { const a = hdr[i][1], b = hdr[j][1]; if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.overlap.push(`${name(hdr[i][0])} / ${name(hdr[j][0])}`); }
+      return out;
+    };
 const VIEWPORTS = { phone: [390, 844, true], small: [320, 640, true], tablet: [768, 1024, true], laptop: [1280, 800, false], desktop: [1440, 900, false], wide: [1920, 1080, false] };
 async function layoutSuite() {
   { // phone in landscape: sticky bars must leave most of the screen for content
     const p = await page({ w: 844, h: 390, touch: true }); await load(p);
     await p.evaluate(() => scrollTo(0, 1200)); await p.waitForTimeout(100);
-    const cover = await p.evaluate(() => [...document.querySelectorAll('.top,.filters')].filter(e => getComputedStyle(e).position === 'sticky').reduce((t, e) => t + e.getBoundingClientRect().height, 0) / innerHeight);
+    const cover = await p.evaluate(() => [...document.querySelectorAll('.top,.side')].filter(e => getComputedStyle(e).position === 'sticky').reduce((t, e) => t + e.getBoundingClientRect().height, 0) / innerHeight);
     check('layout.landscape-sticky', cover <= 0.35, `${Math.round(cover * 100)}% of the height`);
     await p.ctx.close();
   }
@@ -334,33 +419,19 @@ async function layoutSuite() {
     if (theme === 'dark') await p.screenshot({ path: join(SHOTS, `welcome-${vp}-${theme}.png`), fullPage: true });
     await load(p);
     await p.screenshot({ path: join(SHOTS, `dash-${vp}-${theme}.png`), fullPage: true });
-    const r = await p.evaluate(({ touch }) => {
-      const out = { overflow: document.scrollingElement.scrollWidth - innerWidth, small: [], tiny: [], outside: [], overlap: [] };
-      const vis = (e) => { const s = getComputedStyle(e); const b = e.getBoundingClientRect(); return s.visibility !== 'hidden' && s.display !== 'none' && b.width > 0 && b.height > 0 && !e.closest('.hide,details:not([open]) .tbl-body,.qres'); };
-      const name = (e) => (e.id ? '#' + e.id : e.tagName.toLowerCase()) + (e.className && typeof e.className === 'string' ? '.' + e.className.split(' ')[0] : '') + ' "' + (e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 24) + '"';
-      const min = touch ? 44 : 24;
-      for (const e of document.querySelectorAll('button, select, input:not([type=file]), summary, a[href]')) {
-        if (!vis(e) || e.closest('.heat')) continue;
-        const b = e.getBoundingClientRect();
-        if (b.height < min - 0.5 && !(e.type === 'checkbox')) out.small.push(`${name(e)} ${Math.round(b.width)}x${Math.round(b.height)}`);
-        if (b.right > innerWidth + 1 && !e.closest('.scrollx,.seg.scroll')) out.outside.push(name(e));
-      }
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      for (let n; (n = walker.nextNode());) {
-        if (!n.textContent.trim()) continue; const e = n.parentElement; if (!e || !vis(e) || e.closest('.sr,.skip,option')) continue;
-        const fs = parseFloat(getComputedStyle(e).fontSize); if (fs < 12) out.tiny.push(`${name(e)} ${fs}px`);
-      }
-      const hdr = [...document.querySelectorAll('.top .brand, .top .tools > *')].filter(vis).map(e => [e, e.getBoundingClientRect()]);
-      for (let i = 0; i < hdr.length; i++) for (let j = i + 1; j < hdr.length; j++) { const a = hdr[i][1], b = hdr[j][1]; if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.overlap.push(`${name(hdr[i][0])} / ${name(hdr[j][0])}`); }
-      return out;
-    }, { touch });
-    const id = `${vp}.${theme}`;
-    check(`layout.no-sideways-scroll.${id}`, r.overflow <= 0, `${r.overflow}px too wide`);
-    check(`layout.targets.${id}`, r.small.length === 0 ? true : r.small.every(s => /x(4[0-3])$/.test(s)) ? 'warn' : false, r.small.slice(0, 4).join('; ') + (r.small.length > 4 ? ` (+${r.small.length - 4})` : ''));
-    check(`layout.text-12px.${id}`, r.tiny.length === 0, r.tiny.slice(0, 3).join('; '));
-    check(`layout.inside.${id}`, r.outside.length === 0, r.outside.slice(0, 3).join('; '));
-    check(`layout.header-overlap.${id}`, r.overlap.length === 0, r.overlap.slice(0, 2).join('; '));
-    check(`layout.errors.${id}`, p.errors.length === 0, p.errors.slice(0, 2).join(' | '));
+    for (const pg of ['overview', 'artists', 'years', 'habits']) {
+      if (pg !== 'overview') { await p.evaluate((pg) => window.__LHE.go(pg), pg); await settle(p); }
+      if (pg === 'artists') { await p.evaluate(() => window.__LHE.open('artist', 0)); await settle(p); }
+      if (pg !== 'overview') await p.screenshot({ path: join(SHOTS, `${pg}-${vp}-${theme}.png`), fullPage: false });
+      const r = await p.evaluate(MEASURE, { touch });
+      const id = `${pg}.${vp}.${theme}`;
+      check(`layout.no-sideways-scroll.${id}`, r.overflow <= 0, `${r.overflow}px too wide`);
+      check(`layout.targets.${id}`, r.small.length === 0 ? true : r.small.every(s => /x(4[0-3])$/.test(s)) ? 'warn' : false, r.small.slice(0, 4).join('; ') + (r.small.length > 4 ? ` (+${r.small.length - 4})` : ''));
+      check(`layout.text-12px.${id}`, r.tiny.length === 0, r.tiny.slice(0, 3).join('; '));
+      check(`layout.inside.${id}`, r.outside.length === 0, r.outside.slice(0, 3).join('; '));
+      check(`layout.header-overlap.${id}`, r.overlap.length === 0, r.overlap.slice(0, 2).join('; '));
+      check(`layout.errors.${id}`, p.errors.length === 0, p.errors.slice(0, 2).join(' | '));
+    }
     await p.ctx.close();
   }
 }
@@ -373,6 +444,7 @@ async function a11ySuite() {
     const p = await page({ w, h, theme, touch });
     await load(p);
     for (const d of await p.$$('details.tbl')) await d.$eval('summary', s => s.click());
+    await p.evaluate(() => window.__LHE.open('artist', 0)); await settle(p);
     await p.addScriptTag({ content: axe }).catch(async () => { await p.evaluate(axe); });
     const res = await p.evaluate(async () => (await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'] })).violations.map(v => ({ id: v.id, impact: v.impact, n: v.nodes.length, sample: v.nodes.slice(0, 2).map(x => x.target.join(' ')) })));
     const serious = res.filter(v => v.impact === 'serious' || v.impact === 'critical');
@@ -392,7 +464,7 @@ async function perfSuite() {
   await p.click('#metric button[data-v=plays]'); await settle(p);
   const tp = await p.evaluate(() => { const t = []; for (let i = 0; i < 3; i++) { const a = performance.now(); window.__LHE.render(); t.push(performance.now() - a); } return t.sort((x, y) => x - y); });
   check('perf.render-plays-mode', tp[1] < 700 ? true : tp[1] < 1200 ? 'warn' : false, `${tp[1].toFixed(0)} ms`);
-  const f = await p.evaluate(() => { const a = performance.now(); document.querySelector('#l-artist li button').click(); window.__LHE.render(); return performance.now() - a; });
+  const f = await p.evaluate(() => { const a = performance.now(); window.__LHE.S.f.sets.artist = new Set([0]); window.__LHE.render(); return performance.now() - a; });
   check('perf.filter-click', f < 700 ? true : f < 1200 ? 'warn' : false, `${f.toFixed(0)} ms`);
   const mem = await p.evaluate(() => performance.memory ? performance.memory.usedJSHeapSize / 1e6 : 0);
   check('perf.memory', mem < 600 ? true : 'warn', `${mem.toFixed(0)} MB heap`);

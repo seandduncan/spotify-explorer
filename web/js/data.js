@@ -67,6 +67,13 @@ export function derive(ds, tz) {
   const artistFirst = new Int32Array(ds.dims.artists.length).fill(2147483647);
   // Zero-length streams (autoplay that never started) don't count as hearing an artist.
   for (let i = 0; i < n; i++) if (cols.ms[i] > 0 && day[i] < artistFirst[artist[i]]) artistFirst[artist[i]] = day[i];
+  // First and last day each artist, album and song was heard (any filter), for the tables and detail pages.
+  const first = {}, last = {};
+  for (const [k, col, size] of [['artist', artist, ds.dims.artists.length], ['album', album, ds.dims.albums.length], ['song', song, ds.dims.songs.length]]) {
+    const f = new Int32Array(size).fill(2147483647), l = new Int32Array(size).fill(-2147483647);
+    for (let i = 0; i < n; i++) if (cols.ms[i] > 0) { const x = col[i], d = day[i]; if (d < f[x]) f[x] = d; if (d > l[x]) l[x] = d; }
+    first[k] = f; last[k] = l;
+  }
   for (let i = 0; i < n; i++) ym[i] = (year[i] - y0) * 12 + month[i] - 1;
   const D = ds.dims, tc = trackCols;
   const withArtist = (names, arr) => (i) => `${names[i]} · ${D.artists[arr[i]]}`;
@@ -85,9 +92,10 @@ export function derive(ds, tz) {
     rstart: { label: 'How it started', col: ds.cols.rstart, size: D.reasons.length, name: i => startName(D.reasons[i]) },
     rend: { label: 'How it ended', col: ds.cols.rend, size: D.reasons.length, name: i => reasonName(D.reasons[i]) },
     shuffle: { label: 'Shuffle', col: shuffle, size: 2, name: i => (i ? 'Shuffle on' : 'Shuffle off'), ordered: true, from: 0 },
+    skipped: { label: 'Skipped', col: skip, size: 2, name: i => (i ? 'Skipped' : 'Not skipped'), ordered: true, from: 0 },
     kind: { label: 'Type', col: kind, size: 3, name: i => KIND_NAMES[i] },
   };
-  return { n, ds, tz, day, week, dims, minDay, maxDay, y0, y1, skip, ms: cols.ms, end: cols.end, hour, dow, year, ym, artistFirst };
+  return { n, ds, tz, day, week, dims, minDay, maxDay, y0, y1, skip, ms: cols.ms, end: cols.end, hour, dow, year, ym, artistFirst, first, last };
 }
 
 export const hourName = (h) => (h === 0 ? '12 AM' : h < 12 ? `${h} AM` : h === 12 ? '12 PM' : `${h - 12} PM`);
@@ -106,7 +114,14 @@ export const countryName = (c) => { if (!c || c === 'ZZ' || c === '??') return '
 // ---- filters ----
 // state.sets[dim] holds selected keys (OR within a dim, AND across dims).
 export function emptyFilters() {
-  return { from: null, to: null, kinds: new Set([0]), sets: {} };
+  return { from: null, to: null, kinds: new Set([0]), sets: {}, not: {} };
+}
+
+// The same filters without one dimension's selection: a facet's counts ignore its own selection (DRUIDS Facet).
+export function without(f, dim) {
+  const sets = { ...f.sets }, not = { ...f.not };
+  delete sets[dim]; delete not[dim];
+  return { ...f, sets, not, kinds: dim === 'kind' ? new Set([0, 1, 2]) : f.kinds };
 }
 
 export function mask(v, f) {
@@ -116,6 +131,12 @@ export function mask(v, f) {
     if (!set || !set.size) continue;
     const d = v.dims[k], lut = new Uint8Array(d.size);
     for (const x of set) if (x >= 0 && x < d.size) lut[x] = 1;
+    checks.push([d.col, lut]);
+  }
+  for (const [k, set] of Object.entries(f.not || {})) {
+    if (!set || !set.size) continue;
+    const d = v.dims[k], lut = new Uint8Array(d.size).fill(1);
+    for (const x of set) if (x >= 0 && x < d.size) lut[x] = 0;
     checks.push([d.col, lut]);
   }
   const kl = new Uint8Array(3); for (const k of f.kinds) kl[k] = 1;
