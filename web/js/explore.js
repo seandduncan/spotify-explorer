@@ -45,7 +45,7 @@ export const explorePage = (dk) => {
     );
     // hovering a row shows its part of the timeline (delegated: the table rebuilds its rows)
     const t = document.getElementById('etable');
-    t.addEventListener('pointerover', (e) => { const tr = e.target.closest('tbody tr'); if (!tr) return; clearTimeout(ht); ht = setTimeout(() => showPart(+tr.dataset.k), 60); });
+    t.addEventListener('pointerover', (e) => { const tr = e.target.closest('tbody tr[data-k]'); if (!tr) return; clearTimeout(ht); ht = setTimeout(() => showPart(+tr.dataset.k), 60); });
     t.addEventListener('pointerout', (e) => { if (e.relatedTarget && t.contains(e.relatedTarget) && e.relatedTarget.closest('tbody')) return; clearTimeout(ht); ht = setTimeout(() => showPart(selKey()), 60); });
   },
   // Stepping the panel with ↑/↓: move the selected row and the timeline's part, without rebuilding the page.
@@ -139,7 +139,7 @@ export const explorePage = (dk) => {
     if (groupBtn) groupBtn.onclick = () => { S.route.group = grouped ? null : 'artist'; act.render({ quiet: true, keepPanel: true, fk: `t-${dk}:group` }); };
     const cols = [
       { id: 'rank', kind: 'rank', label: '#', hidden: sort.col !== metricCol || sort.dir !== 'desc' },
-      { id: 'name', kind: 'text', primary: true, label: cap(w[dk]), get: (k) => d.name(k).toLowerCase(), fmt: (k) => d.name(k), sub: d.sub && !grouped ? (k) => d.sub(k) : null, swatch: (k) => slotFor(dk, k), csv: (k) => d.name(k) },
+      { id: 'name', kind: 'text', primary: true, label: cap(w[dk]), get: (k) => d.name(k).toLowerCase(), fmt: (k) => d.name(k), sub: d.sub && !grouped ? (k) => d.sub(k) : null, swatch: S.tlBy === 'platform' ? undefined : (k) => slotFor(dk, k), csv: (k) => d.name(k) },
       ...(d.sub ? [{ id: 'by', kind: 'text', label: 'Artist', hidden: true, get: (k) => d.sub(k), fmt: (k) => d.sub(k), csv: (k) => d.sub(k) }] : []),
       { id: 'ms', kind: isPlays() ? 'num' : 'bar', label: 'Time', unit: u2.name, get: (k) => g.ms[k], fmt: (k) => u2.fmt(g.ms[k]), csv: (k) => (g.ms[k] / 3.6e6).toFixed(2), csvLabel: 'Hours' },
       { id: 'plays', kind: isPlays() ? 'bar' : 'num', label: 'Plays', get: (k) => g.plays[k], fmt: (k) => fmtInt(g.plays[k]), csv: (k) => g.plays[k] },

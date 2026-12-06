@@ -4,7 +4,7 @@ Calls made while building the explorer without stopping to ask. Each one can be 
 
 ## Privacy (fixed rules, not open for change)
 - Your export is read and processed only in your browser. The page cannot make network requests (CSP `connect-src 'none'`), there is no server code, and no listening data is ever committed to this repo. Tests use a synthetic export from `tools/make_fixture.mjs`.
-- **Saving in the browser is off by default.** A "Remember it on this device" box on the welcome screen (and a link in the footer later) stores the parsed data in IndexedDB on that device only. "Remove it from this browser" asks twice, then deletes it. Without the box ticked, closing the tab forgets everything.
+- **The export is kept in this browser by default** (changed December 2026 at the owner's request, so a refresh doesn't clear it). The "Keep it in this browser" box on the welcome screen is ticked; untick it to keep the data in the tab only. It's stored in IndexedDB on that device only and never uploaded. Settings has "Remove my listening history from this browser", which asks twice and then deletes it; the footer has the same link. If saving fails (storage full or blocked) the page says so and keeps working in the tab.
 - The IP address field in the export is never read.
 - The synthetic fixture uses made-up device names. Earlier commits used three generic, widely sold device model strings; they identify no one but were replaced to remove any doubt.
 
@@ -65,3 +65,14 @@ The full plan is in docs/REDESIGN.md. These are the judgment calls made while bu
 - **The browser tab title never contains an artist, album or song name**, because browsers sync history titles to accounts.
 - **CSV downloads** are made in the browser, start with a byte-order mark so spreadsheets read non-Latin names, export raw numbers (ratios, ISO dates, seconds), and prefix any cell that could run as a formula.
 - **Left for later from the reviews:** collapsing the facets column while the panel is open on 1440–1679px screens; labelling the stacked "How your taste moved" bands directly instead of with a legend; a single-hue ramp for the heatmaps (the current ramp is the validated multi-step one); day ticks on month-long timelines; a month grid in the time popover; a history entry for the phone Filters sheet.
+
+## Insights page and the December 2026 additions
+- **A new Insights page**, built from DRUIDS patterns (Query Value tiles, Change graph and Top List, Timeseries with a monitor-style baseline, Histogram, Scatter). It follows the filters, time range and Time/Plays switch like every other page, and every chart has a table view.
+- **Change pills are neutral.** More listening is neither good nor bad, so the pills (and every rising/falling bar in tables) are grey; the arrow, the side of the midline and the sign show direction. Blue and red belong to artists in the categorical palette, so they are not used for up and down.
+- **Changes compare per day** against the period ‹ would step to. With all time picked the tiles show no change, and Biggest movers compares your last twelve months with the twelve before.
+- **Biggest movers are ranked by how much listening was gained or lost** against the earlier period's pace, and that number is the column with the bar; the percentage is shown beside it.
+- **Days that stood out:** "usual" is the average of the 28 days before (fewer at the very start of your history), and needs 14 days with listening in that window so days right after a gap aren't all flagged. A day must be at least an hour (or 20 plays) above usual. The list is ranked by how far above usual, which it shows.
+- **A listening session** is a run of streams with gaps of 30 minutes or less. **On repeat** counts plays inside any seven days and needs at least five. The **depth and breadth** scatter covers your top 300 artists with ten minutes or more; the coloured artists keep their colours and everyone else is grey.
+- **The time range stepper** uses drawn chevrons, centred text, and a disabled arrow that stays visible but dimmed.
+- **Colouring by platform** hides the artist swatches in the table below, so a platform's colour is never read as an artist's.
+- **Left for later:** clicking a band in the key to show that artist alone; per-group sums that follow the table's filter box; a history entry for the phone Filters sheet; telling other open tabs when the data is removed.

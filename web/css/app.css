@@ -269,10 +269,11 @@ h3.mt { margin-top: 24px; }
 .tl-band.c5 path { fill: var(--cat-5); } .tl-band.c6 path { fill: var(--cat-6); } .tl-band.c7 path { fill: var(--cat-7); } .tl-band.c8 path { fill: var(--cat-8); }
 .tl-band.c9 path { fill: var(--tl-total); }
 /* the key above the bars names every colour on show; it keeps its height so hovering rows never moves the page */
-.tl-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 4px; min-height: 18px; font-size: 12px; color: var(--ink-2); line-height: 18px; }
+.tl-key { display: flex; flex-wrap: nowrap; overflow: hidden; gap: 4px 14px; margin: 0 0 4px; height: 18px; font-size: 12px; color: var(--ink-2); line-height: 18px; }
 .tl-ki { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
 .tl-ki.note .tl-kn { max-width: none; }
-.tl-kn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 28ch; }
+.tl-kn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 20ch; }
+.tl-ki.note { flex: none; }
 .multi { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px 32px; }
 .mhead { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; font-size: 13px; min-width: 0; }
 .mhead .link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; text-align: left; }
@@ -326,7 +327,9 @@ h3.mt { margin-top: 24px; }
 .chg { display: inline-block; vertical-align: middle; width: calc(100% - 64px); height: 10px; position: relative; }
 .chg::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--axis); }
 .chg i { position: absolute; top: 2px; height: 6px; border-radius: 1px; }
-.chg i.up { background: var(--div-up); } .chg i.down { background: var(--div-down); }
+/* Rising and falling are neutral (side of the midline and the sign show direction): the blue and red of the
+   categorical palette belong to artists. */
+.chg i.up { background: var(--bar); } .chg i.down { background: var(--bar); opacity: 0.6; }
 .k-change .cv { width: 60px; }
 .spark { width: 64px; height: 20px; overflow: visible; vertical-align: middle; }
 .spark path { fill: none; stroke: var(--ink-3); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
@@ -498,7 +501,7 @@ details.tbl .tbl-body { max-height: 360px; overflow: auto; margin-top: 4px; }
    Query-value tiles (DRUIDS CalloutValue / Query Value: label, big number, a neutral change pill, a background bar graph
    of the same number over the period), section sub-heads, session numbers. Change pills are neutral: more listening is
    neither good nor bad, so the arrow and sign carry direction, not colour. */
-.qv-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; margin: 0; }
+.qv-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
 .qv { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px 36px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .qv dt { color: var(--ink-2); font-size: 13px; }
 .qv dd { margin: 0; }
@@ -528,3 +531,6 @@ details.tbl .tbl-body { max-height: 360px; overflow: auto; margin-top: 4px; }
 .setnote { margin: 0; font-size: 12px; color: var(--ink-2); }
 .btn.danger { color: var(--div-down); border-color: color-mix(in srgb, var(--div-down) 45%, var(--line)); justify-self: start; }
 .btn.danger:hover { background: color-mix(in srgb, var(--div-down) 10%, var(--surface)); }
+
+@media (max-width: 900px) { .qv-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 360px) { .trange { min-width: 0; flex: 1; padding: 0 8px; } .tstep { width: 32px; } .tpick { max-width: 100%; } }

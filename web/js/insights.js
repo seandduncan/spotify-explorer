@@ -79,7 +79,7 @@ export function spikesOf(v, idxAll, metric, thr) {
   let sum = 0, act = 0;
   // Going into day d, sum and act cover days d-28 to d-1.
   for (let d = 0; d < L; d++) {
-    if (act >= 14) base[d] = sum / 28;
+    if (act >= 14) base[d] = sum / Math.min(d, 28);
     sum += val[d]; if (val[d] > 0) act++;
     if (d >= 28) { sum -= val[d - 28]; if (val[d - 28] > 0) act--; }
   }
@@ -294,7 +294,8 @@ function renderSpikes() {
       { id: 'day', kind: 'text', primary: true, label: 'Day', fmt: (i) => fmtDay(top[i].d), sub: (i) => { const l = lead.get(top[i].d); return l?.k != null ? `led by ${v.dims.artist.name(l.k)} (${pct(l.share)})` : ''; } },
       isPlays() ? { id: 'x', kind: 'bar', label: 'Plays', cls: 'in-bar', get: (i) => top[i].x, fmt: (i) => fmtInt(top[i].x) } : { id: 'x', kind: 'bar', label: 'Time', cls: 'in-bar', unit: u2.name, get: (i) => top[i].x, fmt: (i) => u2.fmt(top[i].x) },
       { id: 'u', kind: 'num', label: 'Usual', cls: 'in-opt', unit: isPlays() ? null : u2.name, fmt: (i) => (isPlays() ? top[i].u.toFixed(1) : u2.fmt(top[i].u)) },
-      { id: 't', kind: 'num', label: '× usual', title: 'Times your usual', fmt: (i) => fmtX(top[i]) },
+      { id: 'over', kind: 'num', label: 'Above usual', unit: isPlays() ? null : u2.name, title: 'How far above your usual for that day. Rows are ranked by this.', fmt: (i) => (isPlays() ? `+${fmtInt(Math.round(top[i].x - top[i].u))}` : `+${u2.fmt(top[i].x - top[i].u)}`) },
+      { id: 't', kind: 'num', label: '× usual', cls: 'in-opt', title: 'Times your usual', fmt: (i) => fmtX(top[i]) },
     ],
     actions: (i) => { const l = lead.get(top[i].d); return l?.k != null ? [{ id: 'artist', label: cap(w.artist), aria: `Open ${v.dims.artist.name(l.k)}`, fn: () => act.open('artist', l.k) }] : []; },
     onOpen: (i) => act.setRange(top[i].d, top[i].d), openHint: 'Show this day',
@@ -386,8 +387,11 @@ function renderMovers() {
   const curName = rangeName(ca, cb), prevName = rangeName(Math.max(pa, v.minDay), pb);
   hint.textContent = `${cp.fallback ? `With all time picked, your last twelve months (${curName})` : curName} against ${prevName}, ranked by how much ${isPlays() ? 'plays' : 'time'} rose or fell per day. Open a row for details; f filters by it.`;
   document.getElementById('inUpH').textContent = `Rising ${w[`${dk}s`]}`; document.getElementById('inDownH').textContent = `Falling ${w[`${dk}s`]}`;
+  // one unit for both tables, from the largest value in either
+  const um = durUnit(Math.max(0, ...[...res.up, ...res.down].map(r => Math.max(r.nowMs, r.wasMs))));
+  const um2 = durUnit(Math.max(0, ...[...res.up, ...res.down].map(r => Math.abs(r.diff))));
   for (const [host, list, dir] of [[up, res.up, 'up'], [down, res.down, 'down']]) {
-    const by = new Map(list.map(r => [r.k, r])), um = durUnit(Math.max(0, ...list.map(r => Math.max(r.nowMs, r.wasMs))));
+    const by = new Map(list.map(r => [r.k, r]));
     const fmtV = (x, ms) => (isPlays() ? fmtInt(x) : um.fmt(ms));
     grid(host, {
       id: `in-mov-${dir}`, label: `${dir === 'up' ? 'Rising' : 'Falling'} ${w[`${dk}s`]}`, noun: [w[dk], w[`${dk}s`]], keys: list.map(r => r.k), compact: true, presorted: true, pageSize: 8, nocount: true,
@@ -395,7 +399,9 @@ function renderMovers() {
         { id: 'name', kind: 'text', primary: true, label: cap(w[dk]), fmt: (k) => d.name(k), sub: d.sub ? (k) => d.sub(k) : null, swatch: (k) => slotFor(dk, k) },
         { id: 'was', kind: 'num', label: 'Before', cls: 'in-opt', unit: isPlays() ? null : um.name, fmt: (k) => fmtV(by.get(k).was, by.get(k).wasMs), title: prevName },
         { id: 'now', kind: 'num', label: 'Now', unit: isPlays() ? null : um.name, fmt: (k) => fmtV(by.get(k).now, by.get(k).nowMs), title: curName },
-        { id: 'ch', kind: 'change', label: 'Change', get: (k) => by.get(k).ch, fmt: (k) => fmtChange(by.get(k).ch) },
+        // ranked by this: how much more (or less) than the earlier period's pace, over this period
+        { id: 'diff', kind: 'bar', label: dir === 'up' ? 'Gained' : 'Lost', unit: isPlays() ? null : um2.name, title: 'More or less than the earlier period’s pace, over this period. Rows are ranked by this.', get: (k) => Math.abs(by.get(k).diff), fmt: (k) => (isPlays() ? fmtInt(Math.abs(Math.round(by.get(k).diff))) : um2.fmt(Math.abs(by.get(k).diff))) },
+        { id: 'ch', kind: 'num', label: 'Change', cls: 'in-opt', get: (k) => by.get(k).ch, fmt: (k) => fmtChange(by.get(k).ch) },
       ],
       onOpen: (k, o) => (o.page ? act.go(dk, k) : act.open(dk, k)), onFilter: (k) => act.toggle(dk, k),
       stepping: () => S.route.sel?.[0]?.dk === dk && !!host.querySelector('tr.sel'),
@@ -445,7 +451,7 @@ function renderScatter() {
   document.getElementById('inScHint').textContent = `Each dot is one of your ${fmtInt(pts.length)} most-listened ${w.artists} (10 minutes or more): time across, how many different ${w.songs} you played up. Far right and low: a few ${w.songs} on repeat. High: you went deep into the catalogue. Both scales grow by tens. Click a dot to open that ${w.artist}.`;
   host.setAttribute('role', 'img');
   host.setAttribute('aria-label', `Scatter of ${pts.length} ${w.artists} by listening time and number of ${w.songs}. The table below has the numbers.`);
-  const series = cssVar('--series'), surf = cssVar('--surface'), sel = S.route.sel?.[0]?.dk === 'artist' ? S.route.sel[0].key : null;
+  const surf = cssVar('--surface'), sel = S.route.sel?.[0]?.dk === 'artist' ? S.route.sel[0].key : null;
   const label = new Set(pts.slice(0, 5).map(p => p.k)); if (sel != null) label.add(sel);
   const lo = pts.length ? pts[pts.length - 1].ms : 1, span = Math.log(Math.max(1.0001, pts.length ? pts[0].ms / lo : 1));
   chart(host, {
@@ -455,9 +461,9 @@ function renderScatter() {
     xAxis: { type: 'log', name: 'Hours listened', nameLocation: 'middle', nameGap: 26, nameTextStyle: { color: cssVar('--ink-2') }, axisLabel: { formatter: (x) => (x < 1 ? String(+x.toFixed(2)) : compact(x)) }, splitLine: { show: true } },
     yAxis: { type: 'log', name: `Different ${w.songs}`, nameTextStyle: { color: cssVar('--ink-2'), align: 'left' }, minorSplitLine: { show: false }, axisLabel: { formatter: (x) => compact(x) } },
     series: [{
-      type: 'scatter', data: pts.map(p => (label.has(p.k) ? { value: [p.ms / 3.6e6, p.songs], label: { show: true, position: Math.log(p.ms / lo) > 0.6 * span ? 'left' : 'right', formatter: () => { const n = A.name(p.k); return n.length > 22 ? `${n.slice(0, 21)}…` : n; } }, ...(p.k === sel ? { symbolSize: 14, itemStyle: { color: cssVar('--accent'), opacity: 1 } } : {}) } : [p.ms / 3.6e6, p.songs])),
-      symbolSize: 9, large: false, progressive: 0,
-      itemStyle: { color: series, opacity: 0.8, borderColor: surf, borderWidth: 1.5 },
+      type: 'scatter', data: pts.map(p => (label.has(p.k) || S.colorOf.get(p.k) ? { value: [p.ms / 3.6e6, p.songs], itemStyle: S.colorOf.get(p.k) ? { color: cssVar(`--cat-${S.colorOf.get(p.k)}`), opacity: 1 } : undefined, label: { show: label.has(p.k), position: Math.log(p.ms / lo) > 0.6 * span ? 'left' : 'right', formatter: () => { const n = A.name(p.k); return n.length > 22 ? `${n.slice(0, 21)}…` : n; } }, ...(p.k === sel ? { symbolSize: 15, itemStyle: { color: S.colorOf.get(p.k) ? cssVar(`--cat-${S.colorOf.get(p.k)}`) : cssVar('--ink'), opacity: 1, borderColor: cssVar('--ink'), borderWidth: 2 } } : {}) } : [p.ms / 3.6e6, p.songs])),
+      symbolSize: 9, large: false, progressive: 0, labelLayout: { hideOverlap: true },
+      itemStyle: { color: cssVar('--other'), opacity: 0.75, borderColor: surf, borderWidth: 1.5 },
       emphasis: { itemStyle: { opacity: 1, borderColor: cssVar('--ink') } }, cursor: 'pointer',
       label: { show: false, color: cssVar('--ink'), fontSize: 12 },
     }],

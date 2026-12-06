@@ -181,9 +181,13 @@ addEventListener('drop', (e) => { if (e.dataTransfer?.files?.length) { e.prevent
 async function remember(ds) {
   busy(`Saving ${fmtInt(ds.n)} plays in this browser…`);
   // Ask the browser not to clear it under storage pressure (best effort; it never prompts in Chrome or Safari).
-  try { await navigator.storage?.persist?.(); } catch { /* not offered */ }
-  try { await saveDataset(ds); S.saved = true; } catch (err) { S.saved = false; console.warn('Could not save dataset', err); }
-  busy(); footer();
+  try { navigator.storage?.persist?.()?.catch?.(() => {}); } catch { /* not offered */ }
+  try { await saveDataset(ds); S.saved = true; busy(); } catch (err) {
+    S.saved = false; console.warn('Could not save dataset', err);
+    const msg = 'Couldn’t keep it in this browser (storage is full or blocked). It stays in this tab until you close or refresh it.';
+    busy(msg); say(msg); setTimeout(() => { if ($('busy').textContent === msg) busy(); }, 12000);
+  }
+  footer();
 }
 function footer() {
   $('savednote').textContent = S.saved
@@ -195,8 +199,11 @@ function footer() {
 }
 $('saveNow').onclick = async () => { await remember(S.ds); if (S.saved) { $('forget').focus(); say('Saved in this browser.'); } };
 async function forget(b, idle) {
-  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Press again to remove it from this browser'; say('Press again to remove your listening history from this browser.'); setTimeout(() => { delete b.dataset.armed; b.textContent = idle; }, 5000); return; }
-  await clearDataset(); S.saved = false; try { sessionStorage.setItem('removed', '1'); } catch { /* storage off */ }
+  const what = S.saved ? 'remove it from this browser' : 'clear it from this tab';
+  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = `Press again to ${what}`; say(`Press again to ${what}.`); setTimeout(() => { delete b.dataset.armed; b.textContent = idle; }, 5000); return; }
+  const was = S.saved;
+  try { await clearDataset(); } catch { /* storage blocked: nothing was kept */ }
+  S.saved = false; try { sessionStorage.setItem('removed', was ? '1' : '2'); } catch { /* storage off */ }
   history.replaceState(null, '', location.pathname); location.reload();
 };
 $('forget').onclick = () => forget($('forget'), 'Remove it from this browser');
@@ -686,7 +693,7 @@ new ResizeObserver(([e]) => document.documentElement.style.setProperty('--toph',
   else {
     if (ds) clearDataset().catch(() => {});
     $('welcome').classList.remove('hide');
-    try { if (sessionStorage.getItem('removed')) { sessionStorage.removeItem('removed'); $('progress').textContent = 'Removed. Your listening history is no longer stored in this browser.'; } } catch { /* storage off */ }
+    try { const rm = sessionStorage.getItem('removed'); if (rm) { sessionStorage.removeItem('removed'); $('progress').textContent = rm === '2' ? 'Cleared from this tab.' : 'Removed. Your listening history is no longer stored in this browser.'; } } catch { /* storage off */ }
   }
 })();
 // Test hook (only with ?test): access to state for the test suite.

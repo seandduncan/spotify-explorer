@@ -262,7 +262,7 @@ function insightsReference(rowsFile, tz = 'America/New_York', thr = 30000) {
   let top = null;
   for (let d = 0; d < L; d++) {
     const win = val.slice(Math.max(0, d - 28), d); if (win.filter(x => x > 0).length < 14) continue;
-    const u = win.reduce((a, b) => a + b, 0) / 28, ex = val[d] - u;
+    const u = win.reduce((a, b) => a + b, 0) / win.length, ex = val[d] - u;
     if (ex >= 3.6e6 && (!top || ex > top.ex)) top = { d: d + d0, ex };
   }
   return { sessions: n, longest, streak, activeDays: days.length, best, bestSongs, spikeDay: top && new Date(top.d * 864e5).toISOString().slice(0, 10) };
@@ -555,8 +555,8 @@ async function flowsSuite() {
 }
 
 // ---------- suite: layout (every viewport, both themes) ----------
-const MEASURE = ({ touch }) => {
-      const out = { overflow: document.scrollingElement.scrollWidth - innerWidth, small: [], tiny: [], outside: [], overlap: [] };
+const MEASURE = ({ touch, w }) => {
+      const out = { overflow: document.scrollingElement.scrollWidth - (w || innerWidth), small: [], tiny: [], outside: [], overlap: [] };
       const vis = (e) => { const s = getComputedStyle(e); const b = e.getBoundingClientRect(); return s.visibility !== 'hidden' && s.display !== 'none' && b.width > 0 && b.height > 0 && !e.closest('.hide,details:not([open]) .tbl-body,.qres'); };
       const name = (e) => (e.id ? '#' + e.id : e.tagName.toLowerCase()) + (e.className && typeof e.className === 'string' ? '.' + e.className.split(' ')[0] : '') + ' "' + (e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 24) + '"';
       const min = touch ? 44 : 24;
@@ -601,7 +601,7 @@ async function layoutSuite() {
       if (pg !== 'overview') { await p.evaluate((pg) => window.__LHE.go(pg), pg); await settle(p); }
       if (pg === 'artists') { await p.evaluate(() => window.__LHE.open('artist', 0)); await settle(p); }
       if (pg !== 'overview') await p.screenshot({ path: join(SHOTS, `${pg}-${vp}-${theme}.png`), fullPage: false });
-      const r = await p.evaluate(MEASURE, { touch });
+      const r = await p.evaluate(MEASURE, { touch, w });
       const id = `${pg}.${vp}.${theme}`;
       check(`layout.no-sideways-scroll.${id}`, r.overflow <= 0, `${r.overflow}px too wide`);
       check(`layout.targets.${id}`, r.small.length === 0 ? true : r.small.every(s => /x(4[0-3])$/.test(s)) ? 'warn' : false, r.small.slice(0, 4).join('; ') + (r.small.length > 4 ? ` (+${r.small.length - 4})` : ''));
