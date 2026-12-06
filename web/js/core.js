@@ -95,8 +95,8 @@ export function durUnit(maxMs) {
 // Values for charts in readable units: hours (or minutes for small totals), or plays.
 export function unitFor(maxMs) {
   if (isPlays()) return { div: 1, fmt: (x) => compact(x), name: 'plays' };
-  return maxMs >= 5 * 3.6e6
-    ? { div: 3.6e6, fmt: (x) => (x > 0 && x < 1 ? '<1 h' : `${compact(x)} h`), name: 'hours' }
+  return maxMs >= 3.6e6
+    ? { div: 3.6e6, fmt: (x) => (x > 0 && x < 0.1 ? '<0.1 h' : `${x < 10 ? x.toFixed(1).replace(/\.0$/, '') : compact(x)} h`), name: 'hours' }
     : { div: 60000, fmt: (x) => (x > 0 && x < 1 ? '<1 min' : `${compact(x)} min`), name: 'minutes' };
 }
 export const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -202,8 +202,10 @@ function stepOnce(a, b, dir) {
   const v = S.v, ca = civil(a), cb = civil(b), L = b - a + 1;
   const mEnd = (y, m) => daysFrom(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1) - 1;
   const yStart = (ca.m === 1 && ca.d === 1) || a === v.minDay, yEnd = (cb.m === 12 && cb.d === 31) || b === v.maxDay;
-  if (yStart && yEnd && ca.y === cb.y) { const y = ca.y + dir; return [daysFrom(y, 1, 1), daysFrom(y, 12, 31)]; }
-  if ((ca.d === 1 || a === v.minDay) && (b === mEnd(cb.y, cb.m) || b === v.maxDay) && L > 26) {
+  // A month cut short by the start or end of your history is still a month (so ‹ then › comes back to it).
+  const clippedMonth = ca.y === cb.y && ca.m === cb.m && (a === v.minDay || b === v.maxDay) && (ca.d === 1 || a === v.minDay) && (b === mEnd(cb.y, cb.m) || b === v.maxDay);
+  if (yStart && yEnd && ca.y === cb.y && !(clippedMonth && !(ca.m === 1 && cb.m === 12))) { const y = ca.y + dir; return [daysFrom(y, 1, 1), daysFrom(y, 12, 31)]; }
+  if ((ca.d === 1 || a === v.minDay) && (b === mEnd(cb.y, cb.m) || b === v.maxDay) && (L > 26 || clippedMonth)) {
     const months = (cb.y - ca.y) * 12 + cb.m - ca.m + 1;
     const m0 = ca.y * 12 + ca.m - 1 + dir * months, m1 = m0 + months - 1;
     return [daysFrom(Math.floor(m0 / 12), (m0 % 12) + 1, 1), mEnd(Math.floor(m1 / 12), (m1 % 12) + 1)];

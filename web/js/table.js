@@ -175,11 +175,11 @@ export function grid(host, o) {
 // CSV made in the browser and saved straight to disk: nothing is sent anywhere.
 function downloadCsv(name, cols, keys) {
   // A cell that starts with = + - @ is prefixed with ' so a spreadsheet never runs it as a formula.
-  const q = (x) => { let s = String(x ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const q = (x) => { let s = String(x ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^[+\-\u2212]?\d[\d.,]*%?$/.test(s)) s = `'${s}`; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const use = cols.filter(c => c.kind !== 'spark' && c.kind !== 'rank' && (c.csv || c.fmt));
   const lines = [use.map(c => q(c.csvLabel || `${c.label}${c.unit ? ` (${c.unit})` : ''}`)).join(',')];
   for (const k of keys) lines.push(use.map(c => q(c.csv ? c.csv(k) : c.fmt(k))).join(','));
-  const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
+  const url = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
   const a = el('a', { href: url, download: `${name}.csv` }); document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

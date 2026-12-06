@@ -30,11 +30,17 @@ export const overviewPage = {
     taste.append(th, el('p', { class: 'hint', id: 'tasteHint' }), el('div', { id: 'taste', class: 'chart-host tall' }), tableView('taste', 'Taste over time table'));
     root.replaceChildren(
       el('div', { class: 'hero' }),
+      el('div', { id: 'ovEmpty', class: 'hide' }),
       spec, lists, taste,
     );
     root.firstChild.append(el('p', { id: 'headline', class: 'headline', tabindex: '-1' }), el('p', { id: 'subline', class: 'subline' }));
   },
   update() {
+    // Nothing in scope: say why and offer ways out, instead of drawing empty charts.
+    const none = !S.idx.length, page = document.getElementById('page');
+    for (const c of page.children) if (c.id !== 'ovEmpty') c.classList.toggle('hide', none);
+    document.getElementById('ovEmpty').classList.toggle('hide', !none);
+    if (none) { document.getElementById('ovEmpty').replaceChildren(act.emptyState('plays')); return; }
     renderHero(); renderSpectrogram();
     const w = words();
     for (const dk of ['artist', 'album', 'song']) {

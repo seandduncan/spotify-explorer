@@ -114,7 +114,7 @@ export function renderDetail(root, dk, key, { compact = false } = {}) {
   root.replaceChildren(...out);
 
   // charts once in the DOM (they need a width)
-  const u = unitFor(s.ms), slot = slotFor(dk, key);
+  const u = unitFor(Math.max(...sr.ms)), slot = slotFor(dk, key);
   timeline(tlh, {
     list: bk.list, g: bk.g, total: sr.val, part: sr.val, slot, bounds: [a, b], label: `${d.name(key)} by ${bk.g}`,
     fmt: (x) => (isPlays() ? `${fmtInt(x)} plays` : u.fmt(x / u.div)),
@@ -197,7 +197,7 @@ function whenBars(wh, hh, rows, slot) {
     const top = vals.indexOf(Math.max(...vals));
     h.setAttribute('role', 'img'); h.setAttribute('aria-label', `${label}. Most in ${tipName(top)}.`);
     chart(h, {
-      aria: { enabled: false }, grid: { top: 20, left: 4, right: 4, bottom: 4, containLabel: true },
+      aria: { enabled: false }, grid: { top: 36, left: 4, right: 4, bottom: 4, containLabel: true },
       title: { text: label, left: 0, top: 0, textStyle: { fontSize: 12, fontWeight: 400, color: cssVar('--ink-2'), fontFamily: cssVar('--font-ui') } },
       tooltip: { trigger: 'item', formatter: (p) => tipHtml(tipFor(tipName(p.dataIndex), ms[p.dataIndex], pl[p.dataIndex], [[click]])) },
       xAxis: { type: 'category', data: names, axisTick: { show: false }, axisLabel: { interval } },

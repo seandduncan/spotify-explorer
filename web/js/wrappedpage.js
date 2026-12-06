@@ -36,7 +36,9 @@ export function wrappedControls() {
   // Only years with music in them can be compared.
   const has = new Set(); const kind = v.dims.kind.col; for (let i = 0; i < v.n; i++) if (kind[i] === 0) has.add(v.year[i]);
   const years = []; for (let y = v.y1; y >= v.y0; y--) if (has.has(y)) years.push(y);
-  if (!S.w) S.w = { year: years.find(y => y < v.y1 || civil(v.maxDay).m === 12) ?? years[0], list: null };
+  // the year in scope when one is picked, else the latest full year
+  const fy = S.f.from != null ? civil(S.f.from).y : null;
+  if (!S.w) S.w = { year: fy != null && years.includes(fy) && (S.f.to == null || civil(S.f.to).y === fy) ? fy : years.find(y => y < v.y1 || civil(v.maxDay).m === 12) ?? years[0], list: null };
   sel.replaceChildren(...years.map(y => el('option', { value: y }, String(y))));
   sel.value = String(S.w.year);
   // The end date is kept for the session, so coming back to this page doesn't reset it.

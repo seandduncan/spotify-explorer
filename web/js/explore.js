@@ -1,7 +1,7 @@
 // The Artists, Albums and Songs pages: a summary line, listening over the range, and a table of every one.
 import { S, act, totals, fromTo, isPlays, valOf, tipFor, pct, durUnit, unitFor, buckets, series, words, cap, shortDay, prevRange, cached, rangeName, plural, copyFilters, fmtChange, slotFor, perDayChange } from './core.js';
 import { el, fmtInt } from './charts.js';
-import { mask, groupBy } from './data.js';
+import { mask, groupBy, isoDay } from './data.js';
 import { grid } from './table.js';
 import { timeline } from './timeline.js';
 import { rowsOf } from './detail.js';
@@ -95,13 +95,13 @@ export const explorePage = (dk) => {
       { id: 'name', kind: 'text', primary: true, label: cap(w[dk]), get: (k) => d.name(k).toLowerCase(), fmt: (k) => d.name(k), sub: d.sub ? (k) => d.sub(k) : null, swatch: dk === 'artist' ? (k) => S.colorOf.get(k) || 0 : undefined, csv: (k) => d.name(k) },
       ...(d.sub ? [{ id: 'by', kind: 'text', label: 'Artist', hidden: true, get: (k) => d.sub(k), fmt: (k) => d.sub(k), csv: (k) => d.sub(k) }] : []),
       { id: 'ms', kind: isPlays() ? 'num' : 'bar', label: 'Time', unit: u2.name, get: (k) => g.ms[k], fmt: (k) => u2.fmt(g.ms[k]), csv: (k) => (g.ms[k] / 3.6e6).toFixed(2), csvLabel: 'Hours' },
-      { id: 'plays', kind: isPlays() ? 'bar' : 'num', label: 'Plays', get: (k) => g.plays[k], fmt: (k) => fmtInt(g.plays[k]) },
-      { id: 'share', kind: 'num', label: 'Share', cls: 'opt', get: (k) => valOf(g.ms[k], g.plays[k]), fmt: (k) => pct(isPlays() ? g.plays[k] / (totPl || 1) : g.ms[k] / (totMs || 1)) },
-      ...(extra.prev ? [{ id: 'change', kind: 'change', label: `vs ${rangeName(...extra.pr).replace(/ to .*/, '…')}`, cls: 'opt', get: (k) => { const c = change(k); return c === 'new' ? 9 : c; }, fmt: (k) => fmtChange(change(k)) }] : []),
+      { id: 'plays', kind: isPlays() ? 'bar' : 'num', label: 'Plays', get: (k) => g.plays[k], fmt: (k) => fmtInt(g.plays[k]), csv: (k) => g.plays[k] },
+      { id: 'share', kind: 'num', label: 'Share', cls: 'opt', get: (k) => valOf(g.ms[k], g.plays[k]), fmt: (k) => pct(isPlays() ? g.plays[k] / (totPl || 1) : g.ms[k] / (totMs || 1)), csv: (k) => (isPlays() ? g.plays[k] / (totPl || 1) : g.ms[k] / (totMs || 1)).toFixed(4) },
+      ...(extra.prev ? [{ id: 'change', kind: 'change', label: `vs ${rangeName(...extra.pr).replace(/ to .*/, '…')}`, cls: 'opt', get: (k) => { const c = change(k); return c === 'new' ? 9 : c; }, fmt: (k) => fmtChange(change(k)), csv: (k) => { const c = change(k); return typeof c === 'number' ? c.toFixed(4) : c ?? ''; } }] : []),
       ...(extra.songs ? [{ id: 'songs', kind: 'num', label: cap(w.songs), cls: 'opt2', get: (k) => extra.songs[k], fmt: (k) => fmtInt(extra.songs[k]) }] : []),
-      { id: 'skip', kind: 'num', label: 'Skipped', cls: 'opt2', get: (k) => (g.any[k] ? extra.skips[k] / g.any[k] : 0), fmt: (k) => pct(g.any[k] ? extra.skips[k] / g.any[k] : 0) },
-      { id: 'first', kind: 'date', label: 'First played', cls: 'opt2', get: (k) => v.first[dk][k], fmt: (k) => shortDay(v.first[dk][k]) },
-      { id: 'last', kind: 'date', label: 'Last played', cls: 'opt3', get: (k) => v.last[dk][k], fmt: (k) => shortDay(v.last[dk][k]) },
+      { id: 'skip', kind: 'num', label: 'Skipped', cls: 'opt2', get: (k) => (g.any[k] ? extra.skips[k] / g.any[k] : 0), fmt: (k) => pct(g.any[k] ? extra.skips[k] / g.any[k] : 0), csv: (k) => (g.any[k] ? extra.skips[k] / g.any[k] : 0).toFixed(4) },
+      { id: 'first', kind: 'date', label: 'First played', cls: 'opt2', get: (k) => v.first[dk][k], fmt: (k) => shortDay(v.first[dk][k]), csv: (k) => (Math.abs(v.first[dk][k]) < 1e8 ? isoDay(v.first[dk][k]) : '') },
+      { id: 'last', kind: 'date', label: 'Last played', cls: 'opt3', get: (k) => v.last[dk][k], fmt: (k) => shortDay(v.last[dk][k]), csv: (k) => (Math.abs(v.last[dk][k]) < 1e8 ? isoDay(v.last[dk][k]) : '') },
       { id: 'trend', kind: 'spark', label: 'By year', cls: 'opt3', sortable: false, get: (k) => Array.from(extra.spark.subarray(k * extra.ny, (k + 1) * extra.ny)) },
     ];
     const host = document.getElementById('etable');

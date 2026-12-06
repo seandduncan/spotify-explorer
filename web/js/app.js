@@ -313,7 +313,7 @@ function go(page, id = null) {
 let panelReturn = null;
 function open(dk, key, { push: drill = false, step: stepIt = false } = {}) {
   const was = S.route.sel?.length;
-  if (!drill) panelReturn = document.activeElement?.dataset?.fk || panelReturn;
+  if (!drill && !stepIt) panelReturn = document.activeElement?.dataset?.fk ?? null;
   S.route.sel = drill && was ? [...S.route.sel, { dk, key }] : [{ dk, key }];
   // Opened from a table row: focus stays on the row so ↑/↓ can step through the list with the panel following.
   // Below 1440px the panel covers the table, so focus moves into it instead.
@@ -374,10 +374,12 @@ function afterRender(fn) { if (S.pending) waiters.push(fn); else fn(); }
 function render(opts = {}) {
   if (!S.v) return;
   // A step that lands on top of a pending full render must not turn it into a quick, history-replacing one.
-  if (opts.panel === 'step' && S.pending && Object.keys(pendingOpts).some(k => k !== 'fk')) opts = { ...opts, panel: 'keep', replace: false };
+  if (opts.panel === 'step' && S.pending && pendingOpts.panel !== 'step' && Object.keys(pendingOpts).some(k => k !== 'fk')) opts = { ...opts, panel: 'keep', replace: false };
   S.pending = true;
   const ae = document.activeElement;
-  const fk = opts.fk ?? pendingOpts.fk ?? (ae?.dataset?.fk || (ae?.closest?.('#chips') ? 'chips' : ae?.closest?.('.search') ? 'q' : null));
+  const aeFk = ae?.dataset?.fk || (ae?.closest?.('#chips') ? 'chips' : ae?.closest?.('.search') ? 'q' : null);
+  // a step keeps focus where the step left it (the new row), not where an earlier pending render started
+  const fk = opts.fk ?? (opts.panel === 'step' ? aeFk : null) ?? pendingOpts.fk ?? aeFk;
   pendingOpts = { ...pendingOpts, ...opts, fk };
   $('app').classList.add('dimmed');
   const my = ++gen;
@@ -404,7 +406,7 @@ function render(opts = {}) {
     else if (o.panel === 'focus') $('pTitle').focus({ preventScroll: true });
     else if (o.fk && (o.panel === 'closed' || !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) {
       const f = o.fk;
-      let t = f === 'chips' ? ($('chips').querySelector('button') || $('trange')) : f === 'q' ? $('q') : f === 'main' ? $('main') : f === 'trange' ? $('trange') : document.querySelector(`[data-fk="${CSS.escape(f)}"]`);
+      let t = f === 'chips' ? ($('chips').querySelector('button') || $('trange')) : f === 'q' ? $('q') : f === 'main' ? ($('main').focus({ preventScroll: true }), $('main')) : f === 'trange' ? $('trange') : document.querySelector(`[data-fk="${CSS.escape(f)}"]`);
       if (!t && f.startsWith('chip:')) { const cs = $('chips').querySelectorAll('.chip'); t = cs[Math.min(+f.slice(5), cs.length - 1)] || $('trange'); }
       // A row that went away (excluded, filtered out): the table's tab stop, which is the row next to it.
       if (!t) { const pre = f.split(':')[0]; t = document.querySelector(`[data-fk^="${CSS.escape(pre)}:row:"][tabindex="0"]`) || document.getElementById(pre)?.querySelector('[tabindex="0"], button') || $('ptitle'); }
@@ -511,7 +513,7 @@ function renderChips() {
     b.onclick = () => { pendingOpts.fk = `chip:${i}`; off(); }; return b;
   }));
   if (chips.length) { const c = el('button', { type: 'button', class: 'link sm' }, 'Clear filters'); c.onclick = clearFilters; host.append(c); }
-  else host.append(el('span', { class: 'scope-hint' }, 'No filters. Pick values on the left, or click a row, bar or cell to filter by it.'));
+  else host.append(el('span', { class: 'scope-hint' }, 'Music only, no other filters. Pick values on the left, or click a row, bar or cell to filter by it.'));
   $('filtersBtn').textContent = chips.length ? `Filters (${chips.length})` : 'Filters';
 }
 

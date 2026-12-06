@@ -1,6 +1,6 @@
 // Years: one row per year (what changed, how concentrated, how much was new), the year-by-month grid, every day of
 // one year, the top ten artists of each year side by side, and discoveries.
-import { S, act, isPlays, valOf, valText, tipFor, pct, durUnit, cssVar, words, cap, cached, heatScale, longDay, timeLabels, copyFilters, fmtChange, yearDays, perDayChange } from './core.js';
+import { S, act, isPlays, valOf, valText, tipFor, pct, durUnit, cssVar, words, cap, cached, heatScale, longDay, timeLabels, fromTo, copyFilters, fmtChange, yearDays, perDayChange } from './core.js';
 import { el, fmtInt, fmtDuration, compact, heatmap, tapGate } from './charts.js';
 import { mask, civil, daysFrom, MONTHS, fmtDay, isoDay, parseIso } from './data.js';
 import { grid } from './table.js';
@@ -67,8 +67,10 @@ export const yearsPage = {
 };
 
 function renderYearTable() {
-  const v = S.v, Y = yearData(), w = words(), [a, b] = S.span;
-  const keys = Y.filter(r => r.rows && daysFrom(r.y, 12, 31) >= a && daysFrom(r.y, 1, 1) <= b).map(r => r.y);
+  // Every year, whatever the time range (other filters apply): the years in range are marked, not cut out.
+  const v = S.v, Y = yearData(), w = words(), [a, b] = fromTo(), ranged = S.f.from != null || S.f.to != null;
+  const keys = Y.filter(r => r.rows).map(r => r.y);
+  const inRange = (y) => ranged && daysFrom(y, 12, 31) >= a && daysFrom(y, 1, 1) <= b;
   const R = (y) => Y[y - v.y0];
   let maxMs = 0; for (const y of keys) maxMs = Math.max(maxMs, R(y).ms);
   const u = durUnit(maxMs);
@@ -76,7 +78,7 @@ function renderYearTable() {
   grid(document.getElementById('ytable'), {
     id: 't-year', label: 'Your years', noun: ['year', 'years'], keys, sort,
     onSort: (col, dir) => { S.route.sort = { col, dir }; act.render({ quiet: true, keepPanel: true }); },
-    selected: S.route.sel?.[0]?.dk === 'year' ? S.route.sel[0].key : null,
+    selected: S.route.sel?.[0]?.dk === 'year' ? S.route.sel[0].key : (keys.filter(inRange).length === 1 ? keys.find(inRange) : null),
     columns: [
       { id: 'year', kind: 'text', primary: true, label: 'Year', get: (y) => y, fmt: (y) => String(y), sub: (y) => (!R(y).partial ? null : R(y).nDays < 30 ? `${R(y).nDays} ${R(y).nDays === 1 ? 'day' : 'days'} of listening` : y === v.y0 ? `from ${fmtDay(v.minDay).replace(/, \d+$/, '')}` : `to ${fmtDay(v.maxDay).replace(/, \d+$/, '')}`) },
       { id: 'ms', kind: isPlays() ? 'num' : 'bar', label: 'Time', cls: isPlays() ? 'opt' : null, unit: u.name, get: (y) => R(y).ms, fmt: (y) => u.fmt(R(y).ms) },
@@ -96,8 +98,10 @@ function renderYearTable() {
   });
 }
 
+// All years, whatever the time range, so the page never contradicts itself.
+const allYearsIdx = () => cached('years:idx', () => mask(S.v, { ...copyFilters(), from: null, to: null }));
 function renderYearMonth() {
-  const v = S.v, idx = S.idx, ny = v.y1 - v.y0 + 1;
+  const v = S.v, idx = allYearsIdx(), ny = v.y1 - v.y0 + 1;
   const ms = Array.from({ length: ny }, () => new Float64Array(12)), pl = Array.from({ length: ny }, () => new Uint32Array(12));
   for (let j = 0; j < idx.length; j++) { const i = idx[j], r = v.year[i] - v.y0, c = v.dims.month.col[i] - 1; ms[r][c] += v.ms[i]; if (v.ms[i] >= S.thr) pl[r][c]++; }
   const empty = (r) => !ms[r].some(x => x > 0);
@@ -113,11 +117,13 @@ function renderYearMonth() {
 }
 
 function renderCalendar() {
-  const v = S.v, idx = S.idx, [a, b] = S.span;
-  const ya = civil(a).y, yb = civil(b).y;
-  if (S.calYear == null || S.calYear < ya || S.calYear > yb) S.calYear = yb;
+  const v = S.v, idx = allYearsIdx(), Y = yearData().filter(r => r.rows).map(r => r.y).reverse();
+  // the year in range when one is picked, else the one chosen here, else the latest
+  const [ra, rb] = fromTo(), ranged = S.f.from != null || S.f.to != null;
+  if (ranged && civil(ra).y === civil(rb).y && Y.includes(civil(ra).y) && S.calRange !== `${ra}-${rb}`) { S.calYear = civil(ra).y; S.calRange = `${ra}-${rb}`; }
+  if (S.calYear == null || !Y.includes(S.calYear)) S.calYear = Y[0];
   const sel = document.getElementById('calYear');
-  sel.replaceChildren(...Array.from({ length: yb - ya + 1 }, (_, i) => { const y = yb - i; return el('option', { value: y }, String(y)); }));
+  sel.replaceChildren(...Y.map(y => el('option', { value: y }, String(y))));
   sel.value = String(S.calYear);
   const y = S.calYear, d0 = daysFrom(y, 1, 1), d1 = daysFrom(y, 12, 31);
   const ms = new Float64Array(d1 - d0 + 1), pl = new Uint32Array(d1 - d0 + 1);
@@ -125,8 +131,9 @@ function renderCalendar() {
   let max = 0; const data = [];
   for (let d = d0; d <= d1; d++) { const x = valOf(ms[d - d0], pl[d - d0]); if (x > max) max = x; if (x > 0) data.push([isoDay(d), x]); }
   const host = document.getElementById('calendar');
-  const w = host.clientWidth || 600, vertical = w < 700;
-  const cell = vertical ? Math.max(14, Math.min(26, Math.floor((w - 60) / 7))) : Math.max(10, Math.min(22, Math.floor((w - 50) / 54)));
+  // orientation follows the screen, not the space left by the panel, so opening the panel doesn't flip it
+  const w = host.clientWidth || 600, vertical = innerWidth < 700;
+  const cell = vertical ? Math.max(14, Math.min(26, Math.floor((w - 60) / 7))) : Math.max(8, Math.min(22, Math.floor((w - 50) / 54)));
   host.style.height = vertical ? `${cell * 54 + 90}px` : `${cell * 7 + 84}px`;
   host.setAttribute('role', 'img'); host.setAttribute('aria-label', `Calendar of ${y}, one square per day. The table below lists each day.`);
   chart(host, {
