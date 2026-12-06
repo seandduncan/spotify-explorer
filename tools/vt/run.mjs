@@ -2,7 +2,7 @@
 // offline, through real input, and prints one line per check plus a totals line. Exit 0 means nothing failed.
 // It only ever uses the synthetic export from tools/make_fixture.mjs. Never point it at real listening data in CI.
 //
-//   node tools/vt/run.mjs [--suites errors,data,flows,layout,a11y,perf,colour] [--chrome /path/to/chrome]
+//   node tools/vt/run.mjs [--suites errors,data,flows,layout,a11y,perf,colour,query] [--chrome /path/to/chrome]
 //
 // Results: out/vt/summary.json, contact sheet out/vt/index.html, screenshots out/vt/shots/.
 import http from 'node:http';
@@ -17,7 +17,7 @@ const WEB = join(ROOT, 'web'), OUT = join(ROOT, 'out', 'vt'), SHOTS = join(OUT, 
 mkdirSync(SHOTS, { recursive: true });
 const argv = process.argv.slice(2);
 const opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
-const SUITES = opt('--suites', 'errors,data,flows,layout,a11y,perf,colour').split(',');
+const SUITES = opt('--suites', 'errors,data,flows,layout,a11y,perf,colour,query').split(',');
 const CHROME = opt('--chrome', process.env.CHROME || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync));
 
 // ---------- fixtures ----------
@@ -917,7 +917,167 @@ async function perfSuite() {
   await p.ctx.close();
 }
 
-const SUITE_FNS = { errors: async () => { await errorsSuite(); await storageBlocked(); }, data: dataSuite, flows: flowsSuite, layout: async () => { await layoutSuite(); await reachSuite(); }, a11y: a11ySuite, perf: perfSuite, colour: async () => { await colourSuite(); await colourPickSuite(); } };
+// ---------- suite: query (the Query page: query row, visualizations, URL state, chosen values, data, layout, keys, perf) ----------
+async function querySuite() {
+  const QV = ['bars', 'lines', 'area', 'share', 'top', 'table', 'heat'];
+  const qstate = (p) => p.evaluate(async () => { const m = await import('/js/query.js'); return { last: m.queryPage.last, hash: location.hash, q: window.__LHE.S.q }; });
+  const p = await page();
+  await load(p, FIX, true);
+  await p.evaluate(() => window.__LHE.go('query')); await settle(p);
+  check('query.loads', await p.evaluate(() => !!document.querySelector('#qRow #qM') && !!document.querySelector('#qChart canvas') && document.getElementById('ptitle').textContent === 'Query'), await p.evaluate(() => document.getElementById('ptitle').textContent));
+  check('query.nav-link', await p.evaluate(() => document.querySelector('#nav a[data-page=query]')?.getAttribute('aria-current') === 'page'));
+  // every visualization renders for a grouped query
+  for (const v of QV) {
+    await p.click(`#qViz button[data-v=${v}]`); await settle(p);
+    const r = await p.evaluate((v) => ({ canvas: !!document.querySelector('#qChart:not(.hide) canvas'), rows: document.querySelectorAll('#qGrid:not(.hide) tbody tr[data-k]').length, pressed: document.querySelector(`#qViz button[data-v=${v}]`).getAttribute('aria-pressed'), series: window.__LHE.option('qChart')?.series?.length || 0, hash: location.hash }), v);
+    const ok = r.pressed === 'true' && (v === 'table' ? r.rows > 0 : r.canvas && r.series > 0) && (v === 'bars' || r.hash.includes(`qv=${v}`));
+    check(`query.viz.${v}`, ok, JSON.stringify(r));
+    if (['bars', 'top', 'heat', 'table', 'share'].includes(v)) await p.screenshot({ path: join(SHOTS, `q-${v}-1440.png`), fullPage: true });
+  }
+  // stacked bars: a legend, ≤ 9 series (8 colours + Everything else in grey), colours from the palette, never a 9th hue
+  await p.click('#qViz button[data-v=bars]'); await settle(p);
+  await p.check('#qO'); await settle(p);
+  const leg = await p.evaluate(async () => { const o = window.__LHE.option('qChart'); const m = await import('/js/query.js'); const pal = Array.from({ length: 8 }, (_, i) => getComputedStyle(document.documentElement).getPropertyValue(`--cat-${i + 1}`).trim()); const cols = o.series.map(s => s.itemStyle.color); return { legend: o.legend?.[0]?.data?.length || 0, n: o.series.length, last: m.queryPage.last.series.at(-1)?.name, coloured: cols.filter(c => pal.includes(c)).length, distinct: new Set(cols).size, slots: m.queryPage.last.series.map(s => s.slot) }; });
+  check('query.legend-and-colours', /qo=1/.test(await p.evaluate(() => location.hash)) && leg.legend === leg.n && leg.n === 9 && leg.last === 'Everything else' && leg.coloured === 8 && leg.distinct === 9 && new Set(leg.slots.slice(0, 8)).size === 8, JSON.stringify(leg));
+  // an artist's colour in the query is its colour elsewhere in the app
+  const same = await p.evaluate(async () => { const m = await import('/js/query.js'), S = window.__LHE.S; return m.queryPage.last.series.filter(s => S.colorOf.has(s.key)).every(s => S.colorOf.get(s.key) === s.slot); });
+  check('query.colour-follows-artist', same);
+  // data: time per artist against the independent count (music, all time)
+  const ref = (() => {
+    const { audio, video } = JSON.parse(readFileSync(FIX.replace(/\.zip$/, '.rows.json'), 'utf8')); const seen = new Set(), art = new Map(); let ms = 0;
+    for (const r of [...audio, ...video]) { if (!r || !r.master_metadata_track_name) continue; const k = `${r.ts}|${r.spotify_track_uri}|${r.ms_played}`; if (seen.has(k)) continue; seen.add(k); ms += r.ms_played; art.set(r.master_metadata_album_artist_name, (art.get(r.master_metadata_album_artist_name) || 0) + r.ms_played); }
+    return { ms, top: [...art].sort((a, b) => b[1] - a[1]).slice(0, 10) };
+  })();
+  const app = await p.evaluate(async () => { const m = await import('/js/query.js'), r = m._query.compute(), d = window.__LHE.S.v.dims.artist; let all = 0; for (const s of m.queryPage.last.series) all += s.total; return { top: r.ranked.slice(0, 10).map(k => [d.name(k), r.tot.ms[k]]), all }; });
+  check('query.data-artist-totals', JSON.stringify(app.top) === JSON.stringify(ref.top), `app ${JSON.stringify(app.top.slice(0, 2))} ref ${JSON.stringify(ref.top.slice(0, 2))}`);
+  check('query.data-series-add-up', app.all === ref.ms, `series sum ${app.all}, reference ${ref.ms}`);
+  // the query row drives the URL; a reload with the same hash reproduces it
+  await p.selectOption('#qM', 'plays'); await settle(p);
+  await p.selectOption('#qG', 'platform'); await settle(p);
+  await p.selectOption('#qN', '5'); await settle(p);
+  await p.selectOption('#qT', 'year'); await settle(p);
+  await p.click('#qViz button[data-v=lines]'); await settle(p);
+  const before = await qstate(p);
+  check('query.url-written', /qm=plays/.test(before.hash) && /qg=platform/.test(before.hash) && /qn=5/.test(before.hash) && /qt=year/.test(before.hash) && /qv=lines/.test(before.hash), before.hash);
+  await p.reload(); await p.waitForFunction(() => window.__LHE?.S.idx && !window.__LHE.S.pending && document.querySelector('#qM'), null, { timeout: 30000 }); await settle(p);
+  const after = await qstate(p);
+  const sel = await p.evaluate(() => ['qM', 'qG', 'qN', 'qT'].map(id => document.getElementById(id)?.value).join(','));
+  check('query.url-round-trip', after.hash === before.hash && JSON.stringify(after.q) === JSON.stringify(before.q) && sel === 'plays,platform,5,year' && JSON.stringify(after.last.series) === JSON.stringify(before.last.series), `${after.hash} ${sel}`);
+  // Back undoes a query change
+  await p.click('#qViz button[data-v=top]'); await settle(p);
+  await p.goBack(); await settle(p);
+  check('query.back-undoes', await p.evaluate(() => window.__LHE.S.q.v === 'lines' && document.querySelector('#qViz button[data-v=lines]').getAttribute('aria-pressed') === 'true'), await p.evaluate(() => location.hash));
+  // chosen values: pick, drop one, hide Everything else
+  await p.selectOption('#qG', 'artist'); await settle(p);
+  await p.check('#qO'); await settle(p);
+  await p.selectOption('#qN', 'pick'); await settle(p);
+  const c1 = await qstate(p);
+  const drop = c1.q.k[1];
+  await p.click(`#qPanel input[data-fk="qk:${drop}"]`); await settle(p);
+  const c2 = await qstate(p);
+  check('query.chosen-values', c1.q.k.length === 5 && /qk=/.test(c2.hash) && c2.q.k.length === 4 && !c2.last.series.some(s => s.key === drop) && c2.last.series.length === 5 && c2.last.series.at(-1).name === 'Everything else' && await p.evaluate(() => document.activeElement?.dataset?.fk?.startsWith('qk:')), JSON.stringify({ k: c2.q.k, n: c2.last.series.length }));
+  await p.uncheck('#qO'); await settle(p);
+  const c3 = await qstate(p);
+  check('query.everything-else-off', c3.last.series.length === 4 && !c3.last.series.some(s => s.name === 'Everything else') && !/qo=/.test(c3.hash), c3.hash);
+  // add a filter from the query row: it is the app's filter (chips, facets and the token all agree), and can be removed
+  await p.click('#qAdd'); await settle(p);
+  await p.selectOption('#qFF', 'platform');
+  const pk = await p.evaluate(() => document.querySelector('#qPanel [data-fk$=":not"]').dataset.fk.split(':')[2]);
+  await p.click('#qPanel [data-fk$=":not"]'); await settle(p);
+  const f1 = await p.evaluate(() => ({ not: [...(window.__LHE.S.f.not.platform || [])], chips: document.querySelectorAll('#chips .chip.neg').length, tok: document.querySelectorAll('#qRow .qtok.neg').length, open: !document.getElementById('qPanel').classList.contains('hide') }));
+  check('query.add-filter-is-not', f1.not.includes(+pk) && f1.chips === 1 && f1.tok === 1 && f1.open, JSON.stringify(f1));
+  await p.click('#qRow .qtok.neg'); await settle(p);
+  check('query.remove-filter-token', await p.evaluate(() => !window.__LHE.S.f.not.platform?.size && !document.querySelector('#chips .chip.neg')));
+  // keyboard: the panel opens from the keyboard, Escape closes it and returns focus
+  if (await p.isVisible('#qPanel')) { await p.click('#qPanel [data-fk=qFDone]'); await settle(p); }
+  await p.focus('#qAdd'); await p.keyboard.press('Enter'); await settle(p);
+  const k1 = await p.evaluate(() => document.activeElement?.id);
+  await p.keyboard.press('Escape'); await settle(p);
+  const k2 = await p.evaluate(() => ({ id: document.activeElement?.id, hidden: document.getElementById('qPanel').classList.contains('hide') }));
+  check('query.keyboard-panel', k1 === 'qFF' && k2.id === 'qAdd' && k2.hidden, JSON.stringify({ k1, k2 }));
+  // every control in the row and the chart chooser is reachable with Tab
+  await p.focus('#ptitle');
+  const seen = new Set(); for (let i = 0; i < 80; i++) { await p.keyboard.press('Tab'); const fk = await p.evaluate(() => document.activeElement?.dataset?.fk || document.activeElement?.id || ''); seen.add(fk); if (fk === 'qv:heat') break; }
+  const want = ['qM', 'qtok:time', 'qAdd', 'qG', 'qN', 'qPickBtn', 'qO', 'qv:bars', 'qv:table', 'qv:heat'];
+  check('query.keyboard-reach', want.every(x => seen.has(x)), want.filter(x => !seen.has(x)).join(',') || 'all reached');
+  const ring = await p.evaluate(() => { document.getElementById('qG').focus(); return getComputedStyle(document.activeElement).outlineStyle; });
+  check('query.focus-visible', ring !== 'none', ring);
+  // drill: a table row opens the artist in the side panel
+  await p.click('#qViz button[data-v=table]'); await settle(p);
+  await p.click('#qGrid tbody tr:first-child .gopen'); await settle(p);
+  check('query.drill-opens-panel', await p.evaluate(() => window.__LHE.S.route.sel?.[0]?.dk === 'artist'));
+  await p.keyboard.press('Escape'); await settle(p);
+  // a measure that doesn't add up can't be stacked
+  await p.selectOption('#qM', 'skiprate'); await settle(p);
+  check('query.no-stacking-rates', await p.evaluate(() => document.querySelector('#qViz button[data-v=share]').disabled && document.querySelector('#qViz button[data-v=area]').disabled));
+  // a preset sets the whole query in one click
+  await p.click('#qPresets button[data-fk="qpre:1"]'); await settle(p);
+  const pr = await qstate(p);
+  check('query.preset', pr.q.g === 'platform' && pr.q.v === 'share' && pr.q.t === 'year' && pr.last.series.length >= 2, pr.hash);
+  await p.screenshot({ path: join(SHOTS, 'q-preset-share-1440.png'), fullPage: true });
+  await p.click('#qPresets button[data-fk="qpre:2"]'); await settle(p);
+  await p.screenshot({ path: join(SHOTS, 'q-preset-heat-1440.png'), fullPage: true });
+  // light theme
+  await p.click('#settingsBtn'); await p.click('#themeSeg button[data-v=light]'); await p.keyboard.press('Escape'); await settle(p);
+  await p.click('#qPresets button[data-fk="qpre:0"]'); await settle(p);
+  await p.screenshot({ path: join(SHOTS, 'q-light-bars-1440.png'), fullPage: true });
+  check('query.no-errors', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
+  await p.ctx.close();
+  // narrow screens: the row wraps, nothing scrolls sideways
+  for (const [w, h] of [[360, 760], [390, 844]]) {
+    const n = await page({ w, h, touch: true });
+    await load(n);
+    await n.evaluate(() => window.__LHE.go('query')); await settle(n);
+    await n.evaluate(() => { const L = window.__LHE, d = L.S.v.dims.song; let best = 0, k = 0; for (let i = 0; i < d.size; i++) if (d.name(i).length > best) { best = d.name(i).length; k = i; } L.S.f.not.song = new Set([k]); L.schedule(); }); await settle(n);
+    const res = {};
+    for (const v of ['bars', 'top', 'table', 'heat']) {
+      await n.click(`#qViz button[data-v=${v}]`); await settle(n);
+      if (v === 'bars') { await n.selectOption('#qN', 'pick'); await settle(n); }
+      res[v] = await n.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
+      if (w === 390) await n.screenshot({ path: join(SHOTS, `q-${v}-390.png`), fullPage: true });
+    }
+    await n.click('#qAdd'); await settle(n);
+    res.panel = await n.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
+    const r = await n.evaluate(MEASURE, { touch: true, w });
+    check(`query.no-sideways-scroll.${w}`, Object.values(res).every(x => x <= 0) && r.overflow <= 0, JSON.stringify(res));
+    check(`query.targets.${w}`, r.small.length === 0 ? true : r.small.every(s => /x(4[0-3])$/.test(s)) ? 'warn' : false, r.small.slice(0, 4).join('; '));
+    check(`query.text-12px.${w}`, r.tiny.length === 0, r.tiny.slice(0, 3).join('; '));
+    check(`query.layout-errors.${w}`, n.errors.length === 0, n.errors.slice(0, 2).join(' | '));
+    await n.ctx.close();
+  }
+  // accessibility (axe) on the query page with its panel and table open
+  {
+    const axe = readFileSync(join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+    const a = await page();
+    await load(a);
+    await a.evaluate(() => window.__LHE.go('query')); await settle(a);
+    await a.selectOption('#qN', 'pick'); await settle(a);
+    await a.$eval('details.tbl[data-for="q-data"] summary', s => s.click());
+    await a.addScriptTag({ content: axe }).catch(async () => { await a.evaluate(axe); });
+    const res = await a.evaluate(async () => (await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'] })).violations.map(v => ({ id: v.id, impact: v.impact, n: v.nodes.length, sample: v.nodes.slice(0, 2).map(x => x.target.join(' ')) })));
+    const serious = res.filter(v => v.impact === 'serious' || v.impact === 'critical');
+    check('query.axe', serious.length === 0 ? (res.length ? 'warn' : true) : false, res.map(v => `${v.id}(${v.impact},${v.n}) ${v.sample.join(', ')}`).join('; ').slice(0, 500));
+    await a.ctx.close();
+  }
+  // perf on the big export: one update of the query (the computation, and the whole page render)
+  {
+    if (!existsSync(BIG)) execFileSync('node', [join(ROOT, 'tools/make_fixture.mjs'), BIG, '--rows', '240000'], { stdio: 'inherit' });
+    const b = await page();
+    await load(b, BIG);
+    await b.evaluate(() => window.__LHE.go('query')); await settle(b);
+    const t = await b.evaluate(async () => {
+      const m = await import('/js/query.js'), L = window.__LHE, out = {};
+      const qs = { 'artist-month': { m: 'ms', g: 'artist', n: 10, k: null, o: true, t: 'month', v: 'bars' }, 'songs-distinct': { m: 'songs', g: 'platform', n: 10, k: null, o: true, t: 'week', v: 'lines' }, 'skiprate-heat': { m: 'skiprate', g: 'hour', n: 50, k: null, o: false, t: 'month', v: 'heat' }, 'song-top': { m: 'plays', g: 'song', n: 20, k: null, o: true, t: 'auto', v: 'top' } };
+      for (const [name, q] of Object.entries(qs)) { L.S.q = q; const a = performance.now(); L.render(); out[name] = { all: performance.now() - a, compute: m.queryPage.last.ms }; }
+      return out;
+    });
+    for (const [name, x] of Object.entries(t)) check(`query.perf.${name}`, x.compute < 150 ? true : x.compute < 300 ? 'warn' : false, `${x.compute.toFixed(0)} ms to compute, ${x.all.toFixed(0)} ms for the whole page`);
+    check('query.perf.no-errors', b.errors.length === 0, b.errors.slice(0, 2).join(' | '));
+    await b.ctx.close();
+  }
+}
+
+const SUITE_FNS = { errors: async () => { await errorsSuite(); await storageBlocked(); }, data: dataSuite, flows: flowsSuite, layout: async () => { await layoutSuite(); await reachSuite(); }, a11y: a11ySuite, perf: perfSuite, colour: async () => { await colourSuite(); await colourPickSuite(); }, query: querySuite };
 for (const s of SUITES) { try { await SUITE_FNS[s](); } catch (e) { check(`${s}.crashed`, false, e.message.split('\n')[0]); } }
 await browser.close(); server.close();
 

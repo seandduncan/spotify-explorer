@@ -10,6 +10,7 @@ import { explorePage } from './explore.js';
 import { yearsPage } from './years.js';
 import { habitsPage } from './habits.js';
 import { insightsPage } from './insights.js';
+import { queryPage, qParams, qRead } from './query.js';
 import { playsPage } from './plays.js';
 import { wrappedPage } from './wrappedpage.js';
 import { renderDetail } from './detail.js';
@@ -24,6 +25,7 @@ const PAGES = {
   years: { title: 'Years', page: yearsPage },
   habits: { title: 'Habits', page: habitsPage },
   insights: { title: 'Insights', page: insightsPage },
+  query: { title: 'Query', page: queryPage },
   plays: { title: 'Plays', page: playsPage },
   wrapped: { title: 'Wrapped', page: wrappedPage, nofilters: true },
 };
@@ -241,7 +243,8 @@ function hashFor(route = S.route, f = S.f) {
   if (route.group) o.group = route.group;
   if (route.sel?.length) o.sel = route.sel.map(s => `${s.dk}.${s.key}`).join(',');
   const ck = S.v ? ckParam() : null; if (ck) o.ck = ck; // picked colours (keys are this export's ids)
-  if (Object.keys(o).some(x => f.sets[x] || x[0] === '-' || x === 'sel' || x === 'ck') || route.id != null) o.d = S.id;
+  if (route.page === 'query') Object.assign(o, qParams());
+  if (Object.keys(o).some(x => f.sets[x] || x[0] === '-' || x === 'sel' || x === 'ck' || x === 'qk') || route.id != null) o.d = S.id;
   const q = new URLSearchParams(o).toString();
   const path = route.page === 'overview' ? '/' : `/${route.page}${route.id != null ? `/${route.id}` : ''}`;
   return `#${path}${q ? `?${q}` : ''}`;
@@ -284,6 +287,8 @@ function readHash() {
     if (dk === 'year' && /^\d{4}$/.test(key || '') && +key >= S.v.y0 && +key <= S.v.y1) route.sel.push({ dk, key: +key });
     else if (DETAIL.has(dk) && /^\d+$/.test(key || '') && +key < S.v.dims[dk].size) route.sel.push({ dk, key: +key });
   }
+  // The Query page's own state (measure, grouping, what to show, time step, chart) lives in the URL too.
+  if (route.page === 'query') S.q = qRead(p, sameData);
   S.route = route;
   if (sameData && p.get('ck')) applyCk(p.get('ck'));
 }
@@ -388,7 +393,7 @@ Object.assign(act, { render, go, toggle, exclude, setRange, open, say, clearFilt
 let gen = 0, frame = 0, timer = 0, lastFilters = null, waiters = [], pendingOpts = {};
 function filterKey() { return JSON.stringify([S.f.from, S.f.to, [...S.f.kinds].sort(), Object.entries(S.f.sets).filter(([, x]) => x.size).map(([k, x]) => [k, [...x].sort()]), Object.entries(S.f.not).filter(([, x]) => x.size).map(([k, x]) => [k, [...x].sort()])]); }
 let lastView = '';
-const viewKey = () => `${S.metric}|${S.thr}|${S.tz}|${JSON.stringify(S.route.sort)}|${S.route.group || ''}|${S.tlBy}|${S.tlScale}|${S.tlOther}|${S.ckv}`;
+const viewKey = () => `${S.metric}|${S.thr}|${S.tz}|${JSON.stringify(S.route.sort)}|${S.route.group || ''}|${S.tlBy}|${S.tlScale}|${S.tlOther}|${S.ckv}|${JSON.stringify(S.q)}`;
 function afterRender(fn) { if (S.pending) waiters.push(fn); else fn(); }
 function render(opts = {}) {
   if (!S.v) return;
