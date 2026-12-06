@@ -180,6 +180,8 @@ addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files
 addEventListener('drop', (e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); importFiles(e.dataTransfer.files); } });
 async function remember(ds) {
   busy(`Saving ${fmtInt(ds.n)} plays in this browser…`);
+  // Ask the browser not to clear it under storage pressure (best effort; it never prompts in Chrome or Safari).
+  try { await navigator.storage?.persist?.(); } catch { /* not offered */ }
   try { await saveDataset(ds); S.saved = true; } catch (err) { S.saved = false; console.warn('Could not save dataset', err); }
   busy(); footer();
 }
@@ -188,14 +190,17 @@ function footer() {
     ? 'Your listening history is saved in this browser only. It has never been uploaded.'
     : 'Your listening history lives only in this tab. Nothing was uploaded or saved, and closing the tab clears it.';
   $('forget').classList.toggle('hide', !S.saved); $('saveNow').classList.toggle('hide', !!S.saved);
+  $('setSaved').textContent = S.saved ? 'Kept in this browser on this device, so a refresh keeps it. It has never been uploaded.' : 'Only in this tab. Refreshing or closing it clears it.';
+  $('setForget').textContent = S.saved ? 'Remove my listening history from this browser' : 'Clear it from this tab';
 }
 $('saveNow').onclick = async () => { await remember(S.ds); if (S.saved) { $('forget').focus(); say('Saved in this browser.'); } };
-$('forget').onclick = async () => {
-  const b = $('forget');
-  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Press again to remove it from this browser'; say('Press again to remove your listening history from this browser.'); setTimeout(() => { delete b.dataset.armed; b.textContent = 'Remove it from this browser'; }, 5000); return; }
+async function forget(b, idle) {
+  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Press again to remove it from this browser'; say('Press again to remove your listening history from this browser.'); setTimeout(() => { delete b.dataset.armed; b.textContent = idle; }, 5000); return; }
   await clearDataset(); S.saved = false; try { sessionStorage.setItem('removed', '1'); } catch { /* storage off */ }
   history.replaceState(null, '', location.pathname); location.reload();
 };
+$('forget').onclick = () => forget($('forget'), 'Remove it from this browser');
+$('setForget').onclick = () => forget($('setForget'), $('setForget').textContent);
 
 // A short id for a dataset, kept in the URL so a link (or Back) from one export is never applied to another.
 const dsId = (ds) => { let h = 2166136261 >>> 0; for (const x of [ds.n, ds.cols.end[0], ds.cols.end[ds.n - 1], ds.dims.artists.length, ds.dims.songs.length]) { h ^= x >>> 0; h = Math.imul(h, 16777619) >>> 0; } return h.toString(36).slice(0, 5); };

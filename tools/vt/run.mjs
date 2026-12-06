@@ -66,7 +66,7 @@ async function page({ w = 1440, h = 900, theme = 'dark', touch = false, storage 
 async function load(p, file = FIX, remember = false) {
   await p.goto(`${BASE}/?test`);
   await p.waitForSelector('#welcome:not(.hide)', { timeout: 15000 });
-  if (remember) await p.check('#remember');
+  if (remember !== null) await p.setChecked('#remember', !!remember);
   await p.setInputFiles('#file', file);
   await p.waitForFunction(() => window.__LHE?.S.idx && !window.__LHE.S.pending && document.querySelectorAll('#ov-artist tbody tr').length > 0, null, { timeout: 120000 });
 }
@@ -181,7 +181,7 @@ async function reachSuite() {
   await p.evaluate(() => window.__LHE.go('artists')); await settle(p);
   await p.evaluate(() => window.__LHE.setRange(window.__LHE.days(2024, 1, 1), window.__LHE.days(2024, 12, 31))); await settle(p);
   await p.click('#etable tbody tr:nth-child(1) .g1'); await settle(p);
-  const hit = await p.evaluate(() => { const r = document.getElementById('tprev').getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.id; });
+  const hit = await p.evaluate(() => { const r = document.getElementById('tprev').getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button')?.id; });
   check('reach.time-step-beside-panel', hit === 'tprev', String(hit));
   await p.keyboard.press('ArrowDown'); await settle(p);
   const t1 = await p.textContent('#pTitle');
@@ -532,7 +532,12 @@ async function flowsSuite() {
   const q = await page(); await load(q, FIX, false);
   const stored = await q.evaluate(() => new Promise((res) => { const r = indexedDB.open('spotify-explorer'); r.onsuccess = () => { const db = r.result; const names = [...db.objectStoreNames]; if (!names.length) { db.close(); res(0); return; } const t = db.transaction(names, 'readonly'); let n = 0, left = names.length; for (const nm of names) { const c = t.objectStore(nm).count(); c.onsuccess = () => { n += c.result; if (!--left) { db.close(); res(n); } }; } }; r.onerror = () => res(-1); }));
   await q.reload(); await q.waitForTimeout(800);
-  check('flows.not-saved-by-default', await q.isVisible('#welcome') && stored === 0, `${stored} records in IndexedDB`);
+  check('flows.not-saved-when-unticked', await q.isVisible('#welcome') && stored === 0, `${stored} records in IndexedDB`);
+  // by default the export is kept, so a refresh doesn't clear it
+  const k = await page(); await load(k, FIX, null);
+  await k.reload(); await k.waitForFunction(() => window.__LHE?.S.idx && !window.__LHE.S.pending, null, { timeout: 30000 }).catch(() => {});
+  check('flows.refresh-keeps-data', !(await k.isVisible('#welcome')) && (await k.$$('#ov-artist tbody tr')).length > 0 && (await k.textContent('#setSaved')).startsWith('Kept'));
+  await k.ctx.close();
   // a tap on the hero reads a value and does not change the filters; a tap on the week reads, a second filters
   const t = await page({ w: 390, h: 844, touch: true }); await load(t);
   const h0 = await t.evaluate(() => location.hash);

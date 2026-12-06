@@ -17,11 +17,11 @@
     <p class="lede">Load the <b>Extended streaming history</b> you downloaded from Spotify. You get a page for every artist, album, song and year, with your listening laid out by day and hour, and filters for when, where and how you listened.</p>
     <label class="drop" id="drop"><input type="file" id="file" accept=".zip,.json,application/zip,application/json" multiple>
       <span class="drop-title">Choose my_spotify_data.zip</span><span class="drop-sub">or drop it here. The JSON files inside it work too.</span></label>
-    <label class="check"><input type="checkbox" id="remember"> Remember it on this device so I don't have to load it again</label>
+    <label class="check"><input type="checkbox" id="remember" checked> Keep it in this browser, so refreshing the page doesn't clear it</label>
     <p id="progress" class="progress" aria-live="polite"></p>
     <div class="howto">
       <h2>Your data stays here</h2>
-      <p>The file is read by this page, in this browser. It's never uploaded, and the page is blocked from sending anything anywhere. If you tick Remember, it's kept in this browser's storage until you remove it.</p>
+      <p>The file is read by this page, in this browser. It's never uploaded, and the page is blocked from sending anything anywhere. Unless you untick Keep, it stays in this browser's own storage on this device until you remove it in Settings.</p>
       <h2>Don't have the file yet?</h2>
       <p>In Spotify, open Account, then Privacy settings, then Download your data, and request <b>Extended streaming history</b>. Spotify emails it to you, usually within a few days.</p>
     </div>
@@ -60,7 +60,7 @@
             <div id="qres" class="qres hide" role="listbox" aria-label="Matches"></div><span id="qcount" class="sr" aria-live="polite"></span>
           </div>
           <div class="tpick" id="tpick">
-            <button type="button" class="tstep" id="tprev" aria-keyshortcuts="[">‹</button><button type="button" class="trange" id="trange" aria-expanded="false" aria-controls="tpop" aria-haspopup="dialog"><span class="tlabel" id="tlabel">All time</span><span class="tsub" id="tsub"></span></button><button type="button" class="tstep" id="tnext" aria-keyshortcuts="]">›</button>
+            <button type="button" class="tstep" id="tprev" aria-keyshortcuts="["><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" class="trange" id="trange" aria-expanded="false" aria-controls="tpop" aria-haspopup="dialog"><span class="tlabel" id="tlabel">All time</span><span class="tsub" id="tsub"></span></button><button type="button" class="tstep" id="tnext" aria-keyshortcuts="]"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             <div id="tpop" class="pop tpop hide" role="dialog" aria-label="Time range"></div>
           </div>
           <div class="seg" id="metric" role="group" aria-label="Measure by">
@@ -102,6 +102,9 @@
   <label class="field">Time zone <select id="tz"></select></label>
   <div class="field">Theme <div class="seg sm" id="themeSeg" role="group" aria-label="Theme"><button type="button" data-v="light" aria-pressed="false">Light</button><button type="button" data-v="dark" aria-pressed="false">Dark</button></div></div>
   <button type="button" id="importBtn" class="btn">Import new export…</button>
+  <h3>Your data</h3>
+  <p class="setnote" id="setSaved"></p>
+  <button type="button" id="setForget" class="btn danger">Remove my listening history from this browser</button>
   <h3>Keyboard</h3>
   <dl class="keys">
     <div><dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>Find artist, album or song</dd></div>

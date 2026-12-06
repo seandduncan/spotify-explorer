@@ -122,12 +122,15 @@ kbd { font: 600 12px var(--font-ui); border: 1px solid var(--line); border-botto
 .qopt[aria-selected="true"] { box-shadow: inset 3px 0 0 var(--series); }
 .qk { color: var(--ink-2); font-size: 12px; } .qv { color: var(--ink-2); font: 400 12px var(--font-num); font-variant-numeric: tabular-nums; }
 .tpick { position: relative; display: inline-flex; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
-.tstep { border: 0; background: none; width: 32px; min-height: 32px; cursor: pointer; color: var(--ink-2); font-size: 18px; line-height: 1; }
+.tstep { border: 0; background: none; width: 36px; min-height: 36px; cursor: pointer; color: var(--ink); display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.tstep svg { display: block; }
 .tstep:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-.tstep:disabled { opacity: 0.35; cursor: default; }
-.trange { min-width: 236px; justify-content: flex-start; border: 0; border-left: 1px solid var(--line); border-right: 1px solid var(--line); background: none; min-height: 32px; padding: 0 12px; cursor: pointer; display: inline-flex; gap: 8px; align-items: baseline; white-space: nowrap; }
+/* A step that goes nowhere stays visible, dimmed, so the control keeps its shape. */
+.tstep:disabled { color: var(--ink-3); cursor: not-allowed; }
+.tstep:disabled svg { opacity: 0.55; }
+.trange { min-width: 236px; justify-content: flex-start; border: 0; border-left: 1px solid var(--line); border-right: 1px solid var(--line); background: none; min-height: 36px; padding: 0 14px; cursor: pointer; display: inline-flex; gap: 10px; align-items: center; white-space: nowrap; }
 .trange:hover { background: var(--hover); }
-.tlabel { font-weight: 600; font-size: 14px; } .tsub { color: var(--ink-2); font-size: 12px; }
+.tlabel { font: 600 14px/20px var(--font-num); font-variant-numeric: tabular-nums; } .tsub { color: var(--ink-2); font: 400 12px/20px var(--font-num); font-variant-numeric: tabular-nums; padding-top: 1px; }
 .pop { position: absolute; z-index: 45; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 16px; }
 .tpop { top: calc(100% + 4px); right: 0; width: min(344px, calc(100vw - 32px)); }
 @media (max-width: 900px) { .tpop { left: 0; right: auto; } }
@@ -520,3 +523,8 @@ details.tbl .tbl-body { max-height: 360px; overflow: auto; margin-top: 4px; }
 /* Insights tables drop secondary columns when their own box is narrow (two tables side by side, or a phone). */
 @container (max-width: 420px) { .grid .in-opt { display: none; } .grid col.w-bar.in-bar { width: 96px; } }
 /* ---------- end Insights ---------- */
+
+/* Settings: your data */
+.setnote { margin: 0; font-size: 12px; color: var(--ink-2); }
+.btn.danger { color: var(--div-down); border-color: color-mix(in srgb, var(--div-down) 45%, var(--line)); justify-self: start; }
+.btn.danger:hover { background: color-mix(in srgb, var(--div-down) 10%, var(--surface)); }
