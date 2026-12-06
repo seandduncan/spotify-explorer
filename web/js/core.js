@@ -87,6 +87,12 @@ export function scopeColors() {
 // The colour slot (1-8, 0 for grey) of an artist, or of the artist an album or song is by.
 export const artistOf = (dk, k) => (dk === 'artist' ? k : dk === 'album' ? S.ds.trackCols.albumArtist[k] : S.ds.trackCols.songArtist[k]);
 export const slotFor = (dk, k) => S.colorOf.get(artistOf(dk, k)) || 0;
+// The colour slot (1-8, 0 for none) of any value of any dimension, for charts that split by that dimension.
+// Shared contract between pages; the colour picker fills in the non-artist cases.
+export function colorSlot(dim, key) {
+  if (dim === 'artist' || dim === 'album' || dim === 'song') return slotFor(dim, key);
+  return 0;
+}
 
 // ---- filtering ----
 export function refresh() { S.idx = mask(S.v, S.f); gcache.clear(); S.span = span(); scopeColors(); }
