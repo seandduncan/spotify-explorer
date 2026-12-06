@@ -3,7 +3,7 @@ import { S, act, $, isPlays, cssVar } from './core.js';
 import { el, fmtInt, barList, tapGate } from './charts.js';
 import { civil, daysFrom, parseIso } from './data.js';
 import { parseList, matchList, rankings, compare, cutoffLabel } from './wrapped.js';
-import { chart, tipHtml, esc } from './viz.js';
+import { chart, tipHtml } from './viz.js';
 import { tableView } from './overview.js';
 
 export const wrappedPage = {

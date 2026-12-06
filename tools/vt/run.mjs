@@ -166,6 +166,36 @@ async function storageBlocked() {
   await p.ctx.close();
 }
 
+// Narrow and mid widths: controls stay reachable with the panel or sheets open.
+async function reachSuite() {
+  const p = await page({ w: 1200, h: 800 });
+  await load(p);
+  await p.evaluate(() => window.__LHE.go('artists')); await settle(p);
+  await p.evaluate(() => window.__LHE.setRange(window.__LHE.days(2024, 1, 1), window.__LHE.days(2024, 12, 31))); await settle(p);
+  await p.click('#etable tbody tr:nth-child(1) .g1'); await settle(p);
+  const hit = await p.evaluate(() => { const r = document.getElementById('tprev').getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.id; });
+  check('reach.time-step-beside-panel', hit === 'tprev', String(hit));
+  await p.keyboard.press('ArrowDown'); await settle(p);
+  const t1 = await p.textContent('#pTitle');
+  check('reach.arrows-step-overlay-panel', t1 !== (await p.textContent('#etable tbody tr:nth-child(1) .g1')), t1);
+  await p.click('#pClose'); await settle(p);
+  // the skip link focuses the page and keeps the route
+  const h = await p.evaluate(() => location.hash);
+  await p.focus('.skip'); await p.keyboard.press('Enter'); await settle(p);
+  check('reach.skip-link-keeps-route', (await p.evaluate(() => location.hash)) === h && (await p.evaluate(() => document.activeElement.id)) === 'main', await p.evaluate(() => location.hash));
+  await p.ctx.close();
+  const q = await page({ w: 390, h: 844, touch: true });
+  await load(q);
+  await q.click('#trange'); await q.waitForTimeout(100);
+  const box = await q.evaluate(() => { const r = document.getElementById('tpop').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; });
+  check('reach.time-popover-on-screen', box[0] >= 0 && box[1] <= 390, box.join(','));
+  await q.keyboard.press('Escape');
+  await q.click('#filtersBtn'); await q.waitForTimeout(100);
+  const sc = await q.evaluate(() => { const f = document.getElementById('facets'); f.scrollTop = 99999; return [f.scrollTop, f.scrollHeight, f.clientHeight]; });
+  check('reach.filters-sheet-scrolls', sc[1] <= sc[2] || sc[0] > 0, sc.join(','));
+  await q.ctx.close();
+}
+
 // ---------- suite: data (app engine vs an independent count in Node) ----------
 function reference(rowsFile, tz = 'America/New_York', thr = 30000, keep = null) {
   const { audio, video } = JSON.parse(readFileSync(rowsFile, 'utf8'));
@@ -527,7 +557,7 @@ async function perfSuite() {
   await p.ctx.close();
 }
 
-const SUITE_FNS = { errors: async () => { await errorsSuite(); await storageBlocked(); }, data: dataSuite, flows: flowsSuite, layout: layoutSuite, a11y: a11ySuite, perf: perfSuite };
+const SUITE_FNS = { errors: async () => { await errorsSuite(); await storageBlocked(); }, data: dataSuite, flows: flowsSuite, layout: async () => { await layoutSuite(); await reachSuite(); }, a11y: a11ySuite, perf: perfSuite };
 for (const s of SUITES) { try { await SUITE_FNS[s](); } catch (e) { check(`${s}.crashed`, false, e.message.split('\n')[0]); } }
 await browser.close(); server.close();
 

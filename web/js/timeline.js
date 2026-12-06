@@ -105,7 +105,7 @@ function draw(host, o, api, partOnly) {
       show(ki, { clientX: b.left + ki * step + bw, clientY: b.top + TOP + 8 });
       const lines = tipLines(ki);
       wrap.setAttribute('aria-valuenow', String(ki + 1));
-      wrap.setAttribute('aria-valuetext', lines.map(x => x.filter(Boolean).join(' ')).join(', '));
+      wrap.setAttribute('aria-valuetext', lines.filter(x => !/^(Drag|Click)/.test(x[0] || '')).map(x => x.filter(Boolean).join(' ')).join(', '));
     } else if (e.key === 'Enter' && ki >= 0) { e.preventDefault(); tip(null, null); onRange(list[ki].a, list[ki].b); }
     else if (e.key === 'Escape' && (ki >= 0 || down)) { e.stopPropagation(); down = null; sel.setAttribute('visibility', 'hidden'); cur.setAttribute('visibility', 'hidden'); tip(null, null); ki = -1; }
   });

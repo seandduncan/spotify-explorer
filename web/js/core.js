@@ -41,8 +41,6 @@ export function words() {
     : { artist: 'artist', artists: 'artists', album: 'album', albums: 'albums', song: 'song', songs: 'songs' };
 }
 export const cap = (s) => s[0].toUpperCase() + s.slice(1);
-export const nameOf = (dk, k) => { const d = S.v.dims[dk]; return d.name(k); };
-export const fullOf = (dk, k) => { const d = S.v.dims[dk]; return d.full ? d.full(k) : d.name(k); };
 
 // One colour per artist for the whole dataset: the eight most-listened artists of all time keep their colour on every
 // page and in every filter. Everyone else is grey.

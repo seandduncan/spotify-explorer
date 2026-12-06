@@ -1,6 +1,6 @@
 // Everything about one artist, album, song or year, under the current time range and filters. The same view
 // renders in the side panel (compact) and as a full page (wide).
-import { S, act, ENT, totals, fromTo, isPlays, valOf, valText, playsLabel, tipFor, pct, plural, durUnit, unitFor, buckets, series, cssVar, words, cap, shortDay, cached, rangeName, copyFilters, fmtChange, perDayChange, yearDays, slotFor } from './core.js';
+import { S, act, totals, fromTo, isPlays, valOf, valText, playsLabel, tipFor, pct, plural, durUnit, unitFor, buckets, series, cssVar, words, cap, shortDay, cached, rangeName, copyFilters, fmtChange, perDayChange, yearDays, slotFor } from './core.js';
 import { el, fmtInt, fmtDuration } from './charts.js';
 import { mask, ranked, groupBy, summary, DOW, MONTHS, hourName, daysFrom, civil } from './data.js';
 import { grid } from './table.js';
@@ -87,22 +87,23 @@ export function renderDetail(root, dk, key, { compact = false } = {}) {
   const sr = series(rows, bk);
   const tlh = host('tl-host', `dtl-${compact ? 'p' : 'm'}`);
   out.push(section(`${cap(w[dk])} listening, ${rangeName(a, b).replace(/^All time$/, 'all time')}`, tlh));
-  // by year with its rank (all years, ignoring the time range)
-  const yh = host('chart-host short', `dyr-${compact ? 'p' : 'm'}`);
-  out.push(section('By year, and its rank that year', yh));
+  // by year with its rank (all years, ignoring the time range): a chart on the page, one line in the panel
+  const yh = compact ? el('p', { class: 'rankline' }) : host('chart-host short', `dyr-m`);
+  if (compact) out.push(yh); else out.push(section('By year, and its rank that year', yh));
   // children
   const kids = [];
   if (dk === 'artist' && v.dims.album) {
     const ga = groupBy(v, rows, v.dims.album.col, v.dims.album.size, S.thr), gs = groupBy(v, rows, v.dims.song.col, v.dims.song.size, S.thr);
     const ka = ranked(ga, S.metric), ks = ranked(gs, S.metric);
     const ah = host('', `dalb-${compact ? 'p' : 'm'}`), shh = host('', `dsong-${compact ? 'p' : 'm'}`);
-    kids.push([section(cap(w.albums), ah), () => localGrid(ah, 'album', ka, ga, 'nosub')], [section(cap(w.songs), shh), () => localGrid(shh, 'song', ks, gs, 'nosub')]);
+    kids.push([section(cap(w.albums), ah), () => localGrid(ah, 'album', ka, ga, 'nosub', compact)], [section(cap(w.songs), shh), () => localGrid(shh, 'song', ks, gs, 'nosub', compact)]);
   } else if (dk === 'album') {
     const gs = groupBy(v, rows, v.dims.song.col, v.dims.song.size, S.thr), ks = ranked(gs, S.metric);
     const shh = host('', `dsong-${compact ? 'p' : 'm'}`);
-    kids.push([section(cap(w.songs), shh), () => localGrid(shh, 'song', ks, gs, 'nosub')]);
+    kids.push([section(cap(w.songs), shh), () => localGrid(shh, 'song', ks, gs, 'nosub', compact)]);
   }
-  for (const [sec] of kids) out.push(sec);
+  // in the panel the lists you drill into come first, right after the numbers
+  if (compact) out.splice(1, 0, ...kids.map(([sec]) => sec)); else for (const [sec] of kids) out.push(sec);
   // when
   const wh = host('whenbars', `dwhen-${compact ? 'p' : 'm'}`), hh = host('whenbars', `dhour-${compact ? 'p' : 'm'}`);
   const whenSec = section('When', wh, hh); out.push(whenSec);
@@ -113,19 +114,20 @@ export function renderDetail(root, dk, key, { compact = false } = {}) {
   root.replaceChildren(...out);
 
   // charts once in the DOM (they need a width)
-  const u = unitFor(Math.max(...sr.ms)), slot = slotFor(dk, key);
+  const u = unitFor(s.ms), slot = slotFor(dk, key);
   timeline(tlh, {
     list: bk.list, g: bk.g, total: sr.val, part: sr.val, slot, bounds: [a, b], label: `${d.name(key)} by ${bk.g}`,
     fmt: (x) => (isPlays() ? `${fmtInt(x)} plays` : u.fmt(x / u.div)),
     tipLines: (i) => tipFor(bk.list[i].label, sr.ms[i], sr.pl[i], [['Click to zoom to this']]),
     onRange: (x, y) => act.setRange(x, y),
   });
-  yearBars(yh, dk, key, slot);
+  if (compact) rankLine(yh, dk, key); else yearBars(yh, dk, key, slot);
   for (const [, fill] of kids) fill();
   whenBars(wh, hh, rows, slot);
 }
 
-function localGrid(h, dk, keys, g, sub) {
+// In the panel a row drills in (Esc comes back); on a full page it opens the panel.
+function localGrid(h, dk, keys, g, sub, compact = true) {
   const d = S.v.dims[dk], u = durUnit(keys.length ? g.ms[keys[0]] : 0), w = words();
   grid(h, {
     id: h.id, label: cap(w[`${dk}s`]), noun: [w[dk], w[`${dk}s`]], compact: true, presorted: true, pageSize: 10, keys,
@@ -135,22 +137,31 @@ function localGrid(h, dk, keys, g, sub) {
       isPlays() ? { id: 'plays', kind: 'bar', label: 'Plays', get: (k) => g.plays[k], fmt: (k) => fmtInt(g.plays[k]) }
         : { id: 'ms', kind: 'bar', label: 'Time', unit: u.name, get: (k) => g.ms[k], fmt: (k) => u.fmt(g.ms[k]) },
     ],
-    onOpen: (k, o) => (o.page ? act.go(dk, k) : act.open(dk, k, { push: true })),
+    onOpen: (k, o) => (o.page ? act.go(dk, k) : act.open(dk, k, { push: compact })),
   });
 }
 
 // Per-year listening for one entity across the whole export (filters other than time still apply). Each bar is
 // labelled with its value; the rank among all entities of its kind that year sits under the year. Years without
 // any listening stay on the axis as gaps.
-function yearBars(h, dk, key, slot) {
+function perYear(dk) {
   const v = S.v, d = v.dims[dk], ny = v.y1 - v.y0 + 1;
-  const per = cached(`yr:${dk}`, () => {
+  return cached(`yr:${dk}`, () => {
     const idx = mask(v, { ...copyFilters(), from: null, to: null });
     const arr = Array.from({ length: ny }, () => new Float64Array(d.size));
     const plays = isPlays();
     for (let j = 0; j < idx.length; j++) { const i = idx[j]; arr[v.year[i] - v.y0][d.col[i]] += plays ? (v.ms[i] >= S.thr ? 1 : 0) : v.ms[i]; }
     return arr;
   });
+}
+function rankLine(p, dk, key) {
+  const v = S.v, per = perYear(dk), parts = [];
+  for (let y = 0; y < per.length; y++) { const x = per[y][key]; if (!(x > 0)) continue; let r = 1; for (const z of per[y]) if (z > x) r++; parts.push(`#${compactRank(r)} in ${v.y0 + y}`); }
+  p.textContent = parts.length ? `Rank by year: ${parts.join(', ')}.` : '';
+}
+function yearBars(h, dk, key, slot) {
+  const v = S.v, ny = v.y1 - v.y0 + 1;
+  const per = perYear(dk);
   // from the first year with this entity to the last
   let y0 = -1, y1 = -1; for (let y = 0; y < ny; y++) if (per[y][key] > 0) { if (y0 < 0) y0 = y; y1 = y; }
   const years = [], vals = [], ranks = [];
@@ -191,7 +202,8 @@ function whenBars(wh, hh, rows, slot) {
       tooltip: { trigger: 'item', formatter: (p) => tipHtml(tipFor(tipName(p.dataIndex), ms[p.dataIndex], pl[p.dataIndex], [[click]])) },
       xAxis: { type: 'category', data: names, axisTick: { show: false }, axisLabel: { interval } },
       yAxis: { type: 'value', show: false },
-      series: [{ type: 'bar', data: vals.map(x => x / u.div), barCategoryGap: '20%', itemStyle: { color, borderRadius: [2, 2, 0, 0] } }],
+      series: [{ type: 'bar', data: vals.map(x => x / u.div), barCategoryGap: '20%', itemStyle: { color, borderRadius: [2, 2, 0, 0] },
+        label: { show: true, position: 'top', color: cssVar('--ink-2'), fontSize: 11, formatter: (p) => (names.length <= 7 || p.dataIndex === top ? (isPlays() ? fmtInt(vals[p.dataIndex]) : u.fmt(vals[p.dataIndex] / u.div)) : '') } }],
     }, { click: (p) => act.toggle(h === wh ? 'dow' : 'hour', p.dataIndex) });
   };
   one(wh, DOW.map(x => x.slice(0, 3)), dms, dpl, 'By weekday', (i) => DOW[i], 'Click to filter by this weekday', 0);
@@ -209,15 +221,16 @@ function renderYear(root, y, { compact }) {
   const prev = y > v.y0 ? summary(v, yearRows(y - 1), S.thr) : null;
   const val = valOf(s.ms, s.plays), pval = prev ? valOf(prev.ms, prev.plays) : 0;
   // per day of your history in each year, the same as the Years table, so part-years compare fairly
-  const ch = prev ? perDayChange(val, yearDays(y), pval, yearDays(y - 1)) : null;
-  const partial = yearDays(y) < 365 || (prev && yearDays(y - 1) < 365);
+  const thin = prev && (s.days < 30 || prev.days < 30);
+  const ch = prev && !thin ? perDayChange(val, yearDays(y), pval, yearDays(y - 1)) : null;
+  const partial = yearDays(y) < 358 || (prev && yearDays(y - 1) < 358);
   let fresh = 0; const seen = new Uint8Array(v.dims.artist.size);
   for (const i of rows) { const k = v.dims.artist.col[i]; if (!seen[k]) { seen[k] = 1; if (civil(v.artistFirst[k]).y === y) fresh++; } }
   const out = [];
   if (!rows.length) { root.replaceChildren(el('p', { class: 'empty' }, `No listening in ${y} with these filters.`)); return; }
   out.push(numbers([
     ['Listened', fmtDuration(s.ms), `${fmtInt(s.plays)} ${playsLabel(s.plays)}`],
-    ['Change', ch == null ? '–' : fmtChange(ch), !prev ? 'first year of your history' : !pval ? `no ${y - 1} to compare` : `a day, vs ${y - 1}${partial ? ' (part of a year)' : ''}`],
+    ['Change', ch == null ? '–' : fmtChange(ch), !prev ? 'first year of your history' : !pval ? `no ${y - 1} to compare` : thin ? `too little listening in ${s.days < 30 ? y : y - 1} to compare` : `a day, vs ${y - 1}${partial ? ' (part of a year)' : ''}`],
     [cap(w.artists), fmtInt(s.artists), `${fmtInt(fresh)} new this year`],
     [cap(w.songs), fmtInt(s.songs), ''],
     ['Days with listening', fmtInt(s.days), s.days ? `${fmtDuration(s.ms / s.days)} a day` : ''],
@@ -243,6 +256,6 @@ function renderYear(root, y, { compact }) {
   }, { click: (p) => { const m = p.dataIndex + 1; act.setRange(daysFrom(y, m, 1), daysFrom(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1) - 1); } });
   for (const [dk, h] of lists) {
     const g = groupBy(v, rows, v.dims[dk].col, v.dims[dk].size, S.thr);
-    localGrid(h, dk, ranked(g, S.metric), g, dk === 'artist' ? 'nosub' : null);
+    localGrid(h, dk, ranked(g, S.metric), g, dk === 'artist' ? 'nosub' : null, compact);
   }
 }

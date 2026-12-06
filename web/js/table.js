@@ -175,7 +175,7 @@ export function grid(host, o) {
 // CSV made in the browser and saved straight to disk: nothing is sent anywhere.
 function downloadCsv(name, cols, keys) {
   // A cell that starts with = + - @ is prefixed with ' so a spreadsheet never runs it as a formula.
-  const q = (x) => { let s = String(x ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d/.test(s)) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const q = (x) => { let s = String(x ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const use = cols.filter(c => c.kind !== 'spark' && c.kind !== 'rank' && (c.csv || c.fmt));
   const lines = [use.map(c => q(c.csvLabel || `${c.label}${c.unit ? ` (${c.unit})` : ''}`)).join(',')];
   for (const k of keys) lines.push(use.map(c => q(c.csv ? c.csv(k) : c.fmt(k))).join(','));

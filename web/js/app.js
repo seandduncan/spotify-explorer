@@ -270,7 +270,13 @@ function readHash() {
   S.route = route;
 }
 let lastSeen = '', badLink = false;
-const onNav = () => { if (!S.v || location.hash === lastSeen) return; readHash(); render({ quiet: true, announce: true, fromHistory: true }); };
+const onNav = () => {
+  if (!S.v || location.hash === lastSeen) return;
+  if (location.hash && !/^#(\/|from=)/.test(location.hash)) return; // an in-page anchor, not a route
+  if (document.body.classList.contains('facets-open')) setSheet(false);
+  readHash(); render({ quiet: true, announce: true, fromHistory: true });
+};
+document.querySelector('.skip')?.addEventListener('click', (e) => { e.preventDefault(); $('main').focus(); });
 addEventListener('hashchange', onNav);
 addEventListener('popstate', onNav);
 
@@ -313,7 +319,7 @@ function open(dk, key, { push: drill = false, step: stepIt = false } = {}) {
   // Below 1440px the panel covers the table, so focus moves into it instead.
   const fromRow = !drill && document.activeElement?.closest?.('#main tbody') && matchMedia('(min-width: 1440px)').matches;
   render({ quiet: true, panel: stepIt ? 'step' : fromRow ? 'keep' : 'focus', replace: stepIt });
-  if (!stepIt && fromRow) afterRender(() => say(`${$('pTitle').textContent} is open in the side panel. Up and down arrows move through the list; Escape closes it.`));
+  if (!stepIt && fromRow) afterRender(() => say(`${$('pTitle').textContent} is open in the side panel.${$('main').querySelector('tbody tr.sel') ? ' Up and down arrows move through the list;' : ''} Escape closes it.`));
 }
 function closePanel() {
   if (!S.route.sel?.length) return false;
@@ -326,7 +332,8 @@ function stepPanel(dir) {
   const tr = $('main').querySelector('tbody tr.sel'); if (!tr) return;
   const nb = dir > 0 ? tr.nextElementSibling : tr.previousElementSibling; if (!nb) return;
   const top = S.route.sel[0];
-  open(top.dk, top.dk === 'year' ? +nb.dataset.k : +nb.dataset.k, { step: true });
+  open(top.dk, +nb.dataset.k, { step: true });
+  if (!document.activeElement?.closest('#main tbody')) afterRender(() => say($('pTitle').textContent));
 }
 $('pPrev').onclick = () => stepPanel(-1);
 $('pNext').onclick = () => stepPanel(1);
@@ -361,9 +368,13 @@ Object.assign(act, { render, go, toggle, exclude, setRange, open, say, clearFilt
 // keyboard focus stays on the same item, and the result is announced.
 let gen = 0, frame = 0, timer = 0, lastFilters = null, waiters = [], pendingOpts = {};
 function filterKey() { return JSON.stringify([S.f.from, S.f.to, [...S.f.kinds].sort(), Object.entries(S.f.sets).filter(([, x]) => x.size).map(([k, x]) => [k, [...x].sort()]), Object.entries(S.f.not).filter(([, x]) => x.size).map(([k, x]) => [k, [...x].sort()])]); }
+let lastView = '';
+const viewKey = () => `${S.metric}|${S.thr}|${S.tz}|${JSON.stringify(S.route.sort)}`;
 function afterRender(fn) { if (S.pending) waiters.push(fn); else fn(); }
 function render(opts = {}) {
   if (!S.v) return;
+  // A step that lands on top of a pending full render must not turn it into a quick, history-replacing one.
+  if (opts.panel === 'step' && S.pending && Object.keys(pendingOpts).some(k => k !== 'fk')) opts = { ...opts, panel: 'keep', replace: false };
   S.pending = true;
   const ae = document.activeElement;
   const fk = opts.fk ?? pendingOpts.fk ?? (ae?.dataset?.fk || (ae?.closest?.('#chips') ? 'chips' : ae?.closest?.('.search') ? 'q' : null));
@@ -386,8 +397,9 @@ function render(opts = {}) {
     if (o.nav) { $('ptitle').focus({ preventScroll: true }); scrollTo(0, 0); say($('ptitle').textContent); }
     else if (o.fromHistory && (was !== mounted || lost())) {
       // Back or Forward: return to the row that was open, else the page title.
+      const was2 = o.fk && document.querySelector(`[data-fk="${CSS.escape(o.fk)}"]`);
       const row = panelReturn && document.querySelector(`[data-fk="${CSS.escape(panelReturn)}"]`);
-      (S.route.sel?.length ? $('pTitle') : row || $('ptitle')).focus({ preventScroll: true });
+      (S.route.sel?.length ? $('pTitle') : (was2 && !was2.closest('#panel') && was2.getClientRects().length ? was2 : null) || row || $('ptitle')).focus({ preventScroll: true });
     }
     else if (o.panel === 'focus') $('pTitle').focus({ preventScroll: true });
     else if (o.fk && (o.panel === 'closed' || !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) {
@@ -412,14 +424,14 @@ function say(msg) { flip = !flip; $('announce').textContent = msg + (flip ? '\u0
 function renderNow(o = {}) {
   const r = S.route, key = `${r.page}/${r.id ?? ''}|${document.documentElement.dataset.theme}`;
   // Stepping the panel with ↑/↓ changes nothing but the open row: move the selection and redraw the panel only.
-  if (o.panel === 'step' && mounted === key && current?.select && filterKey() === lastFilters) {
+  if (o.panel === 'step' && mounted === key && current?.select && filterKey() === lastFilters && viewKey() === lastView) {
     writeHash(); lastSeen = location.hash;
     current.select(); renderPanel(o);
     return;
   }
   refresh();
   writeHash(); lastSeen = location.hash;
-  lastFilters = filterKey();
+  lastFilters = filterKey(); lastView = viewKey();
   const entry = PAGES[r.page] || { title: '', page: detailPage(r.page) };
   if (mounted !== key) { current = entry.page; current.mount($('page')); mounted = key; document.body.dataset.page = r.page; }
   // The panel's space is set before the page draws, so charts get the width they will have.
@@ -508,7 +520,7 @@ function renderPanel(o) {
   const sel = S.route.sel || [], p = $('panel');
   document.body.classList.toggle('panel-open', !!sel.length);
   setInert();
-  if (!sel.length) { p.classList.add('hide'); return; }
+  if (!sel.length) { p.classList.add('hide'); $('pBody').replaceChildren(); return; }
   p.classList.remove('hide');
   // ↑/↓ step through the page's list when the panel shows one of its rows; Back appears after drilling in.
   const row = sel.length === 1 && $('main').querySelector('tbody tr.sel');
@@ -617,8 +629,10 @@ const narrowPanel = matchMedia('(max-width: 900px)');
 function setInert() {
   const sheet = document.body.classList.contains('facets-open'), cover = !!S.route.sel?.length && narrowPanel.matches && !sheet;
   $('main').inert = sheet || cover; $('side').inert = sheet || cover; $('top').inert = sheet || cover; $('facets').inert = cover; $('panel').inert = sheet;
+  document.querySelector('.foot').inert = sheet || cover; document.querySelector('.skip').inert = sheet || cover;
 }
 narrowPanel.addEventListener('change', setInert);
+matchMedia('(max-width: 1100px)').addEventListener('change', (e) => { if (!e.matches && document.body.classList.contains('facets-open')) setSheet(false); });
 $('filtersBtn').onclick = () => {
   const on = !document.body.classList.contains('facets-open');
   setSheet(on);
@@ -639,6 +653,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && t.closest?.('#panel') && !t.closest('table, .tl-wrap, [role=slider]') && !$('pNav').classList.contains('hide')) { e.preventDefault(); stepPanel(e.key === 'ArrowDown' ? 1 : -1); return; }
   if (e.key === '/') { e.preventDefault(); const f = $('page').querySelector('.gfilter'); if (f) { f.focus(); f.select(); } else $('q').focus(); }
   else if (e.key === '[') { e.preventDefault(); step(-1); }
   else if (e.key === ']') { e.preventDefault(); step(1); }

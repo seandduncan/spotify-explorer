@@ -25,12 +25,14 @@ function yearData() {
       r.artists = vals.length; r.nDays = r.days.size;
       r.topShare = r.val && vals.length ? vals[0][1] / r.val : 0;
       // whole year covered by the export?
-      r.partial = r.y === v.y0 ? v.minDay > daysFrom(r.y, 1, 7) : r.y === v.y1 ? v.maxDay < daysFrom(r.y, 12, 24) : false;
+      r.partial = yearDays(r.y) < 358 || r.nDays < 30;
     }
     // Compared per day of your history in each year (leap years have 366), the same as the year panel.
     for (let i = 1; i < Y.length; i++) {
       const a = Y[i], b = Y[i - 1];
-      a.change = perDayChange(a.val, yearDays(a.y), b.val, yearDays(b.y));
+      // a year with under 30 days of listening is too little to compare with
+      a.thin = a.nDays < 30 || b.nDays < 30;
+      a.change = a.thin ? null : perDayChange(a.val, yearDays(a.y), b.val, yearDays(b.y));
       a.noPrev = !b.val;
     }
     return Y;
@@ -76,20 +78,20 @@ function renderYearTable() {
     onSort: (col, dir) => { S.route.sort = { col, dir }; act.render({ quiet: true, keepPanel: true }); },
     selected: S.route.sel?.[0]?.dk === 'year' ? S.route.sel[0].key : null,
     columns: [
-      { id: 'year', kind: 'text', primary: true, label: 'Year', get: (y) => y, fmt: (y) => String(y), sub: (y) => (R(y).partial ? (y === v.y0 ? `from ${fmtDay(v.minDay).replace(/, \d+$/, '')}` : `to ${fmtDay(v.maxDay).replace(/, \d+$/, '')}`) : null) },
+      { id: 'year', kind: 'text', primary: true, label: 'Year', get: (y) => y, fmt: (y) => String(y), sub: (y) => (!R(y).partial ? null : R(y).nDays < 30 ? `${R(y).nDays} ${R(y).nDays === 1 ? 'day' : 'days'} of listening` : y === v.y0 ? `from ${fmtDay(v.minDay).replace(/, \d+$/, '')}` : `to ${fmtDay(v.maxDay).replace(/, \d+$/, '')}`) },
       { id: 'ms', kind: isPlays() ? 'num' : 'bar', label: 'Time', cls: isPlays() ? 'opt' : null, unit: u.name, get: (y) => R(y).ms, fmt: (y) => u.fmt(R(y).ms) },
       { id: 'plays', kind: isPlays() ? 'bar' : 'num', label: 'Plays', cls: isPlays() ? null : 'opt', get: (y) => R(y).pl, fmt: (y) => fmtInt(R(y).pl) },
-      { id: 'change', kind: 'change', label: 'vs year before', title: 'Change in listening per day, so a part-year compares fairly', get: (y) => R(y).change, fmt: (y) => (R(y).noPrev && y > v.y0 ? `No ${y - 1}` : fmtChange(R(y).change)) },
+      { id: 'change', kind: 'change', label: 'vs year before', title: 'Change in listening per day, so a part-year compares fairly', get: (y) => R(y).change, fmt: (y) => (R(y).noPrev && y > v.y0 ? `No ${y - 1}` : R(y).thin ? 'too little' : fmtChange(R(y).change)) },
       { id: 'artists', kind: 'num', label: cap(w.artists), cls: 'opt', get: (y) => R(y).artists, fmt: (y) => fmtInt(R(y).artists) },
-      { id: 'new', kind: 'num', label: 'To new artists', title: 'Share of listening that went to artists first heard that year', cls: 'opt', get: (y) => (R(y).val ? R(y).newVal / R(y).val : 0), fmt: (y) => (y === v.y0 ? '–' : pct(R(y).val ? R(y).newVal / R(y).val : 0)) },
+      { id: 'new', kind: 'num', label: 'New artists', title: 'Share of listening that went to artists first heard that year', cls: 'opt', get: (y) => (R(y).val ? R(y).newVal / R(y).val : 0), fmt: (y) => (y === v.y0 ? '–' : pct(R(y).val ? R(y).newVal / R(y).val : 0)) },
       { id: 'top10', kind: 'num', label: 'Top 10 share', title: 'Share of listening that went to the year\u2019s ten most-played artists', cls: 'opt2', get: (y) => R(y).top10, fmt: (y) => pct(R(y).top10) },
-      { id: 'perday', kind: 'num', label: 'Per listening day', title: 'Listening on a day you listened at all', cls: 'opt2', get: (y) => R(y).ms / (R(y).nDays || 1), fmt: (y) => fmtDuration(R(y).ms / (R(y).nDays || 1)) },
+      { id: 'perday', kind: 'num', label: 'Per day', title: 'Listening on a day you listened at all', cls: 'opt2', get: (y) => R(y).ms / (R(y).nDays || 1), fmt: (y) => fmtDuration(R(y).ms / (R(y).nDays || 1)) },
       { id: 'top', kind: 'text', label: 'Top artist', cls: 'opt3', get: (y) => (R(y).top[0] != null ? v.dims.artist.name(R(y).top[0]).toLowerCase() : ''), fmt: (y) => (R(y).top[0] != null ? `${v.dims.artist.name(R(y).top[0])} (${pct(R(y).topShare)})` : '–') },
     ],
     onOpen: (y, o) => (o.page ? act.setRange(daysFrom(y, 1, 1), daysFrom(y, 12, 31)) : act.open('year', y, { step: o.step })),
     stepping: () => S.route.sel?.[0]?.dk === 'year',
     openHint: 'Open details. Shift+Enter shows this year everywhere.',
-    actions: (y) => [{ id: 'show', label: 'Show year', aria: `Show ${y} everywhere`, fn: (x) => act.setRange(daysFrom(x, 1, 1), daysFrom(x, 12, 31)) }],
+    actions: (y) => [{ id: 'show', label: 'Show year', aria: `Show year ${y} on every page`, fn: (x) => act.setRange(daysFrom(x, 1, 1), daysFrom(x, 12, 31)) }],
     csv: 'years',
   });
 }

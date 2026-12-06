@@ -6,6 +6,8 @@
 //      ranked by play count, private-session plays left out
 //   3. The whole calendar year by the page's current measure (time, or plays over the chosen length)
 import { daysFrom, civil, MONTHS } from './data.js';
+// Kept beside the dataset, never on it, so saving the dataset doesn't store this index too.
+const wIdx = new WeakMap();
 
 const TRACK_RE = /(?:open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\/|spotify:track:)([A-Za-z0-9]+)/;
 
@@ -33,7 +35,7 @@ export function parseList(text) {
 
 // Indexes for matching, built once per dataset.
 function indexes(ds) {
-  if (ds._wIdx) return ds._wIdx;
+  if (wIdx.has(ds)) return wIdx.get(ds);
   const tc = ds.trackCols, byId = new Map(), byName = new Map(), byTitle = new Map();
   const ids = ds.dims.trackIds || [];
   for (let t = 0; t < tc.song.length; t++) {
@@ -45,7 +47,7 @@ function indexes(ds) {
     byName.set(`${name.toLowerCase()}\u0001${a.toLowerCase()}`, s);
     const k = name.toLowerCase(); if (!byTitle.has(k)) byTitle.set(k, s); else byTitle.set(k, -1); // -1: ambiguous
   });
-  return (ds._wIdx = { byId, byName, byTitle });
+  const out = { byId, byName, byTitle }; wIdx.set(ds, out); return out;
 }
 
 export function matchList(ds, list) {

@@ -1,5 +1,5 @@
 // The Artists, Albums and Songs pages: a summary line, listening over the range, and a table of every one.
-import { S, act, ENT, totals, fromTo, isPlays, valOf, tipFor, pct, durUnit, unitFor, buckets, series, words, cap, shortDay, prevRange, cached, rangeName, plural, copyFilters, fmtChange, slotFor } from './core.js';
+import { S, act, totals, fromTo, isPlays, valOf, tipFor, pct, durUnit, unitFor, buckets, series, words, cap, shortDay, prevRange, cached, rangeName, plural, copyFilters, fmtChange, slotFor, perDayChange } from './core.js';
 import { el, fmtInt } from './charts.js';
 import { mask, groupBy } from './data.js';
 import { grid } from './table.js';
@@ -85,7 +85,9 @@ export const explorePage = (dk) => {
     const totMs = g.ms.reduce((x, y) => x + y, 0), totPl = g.plays.reduce((x, y) => x + y, 0);
     let maxMs = 0; for (const k of keys) if (g.ms[k] > maxMs) maxMs = g.ms[k];
     const u2 = durUnit(maxMs);
-    const change = (k) => { if (!extra.prev) return null; const p = valOf(extra.prev.ms[k], extra.prev.plays[k]), c = valOf(g.ms[k], g.plays[k]); return p > 0 ? c / p - 1 : c > 0 ? 'new' : null; };
+    // per day, with the current period cut to your history, so a part-month or part-year compares fairly
+    const curDays = Math.min(b, v.maxDay) - Math.max(a, v.minDay) + 1, prevDays = extra.pr ? extra.pr[1] - extra.pr[0] + 1 : 1;
+    const change = (k) => { if (!extra.prev) return null; const p = valOf(extra.prev.ms[k], extra.prev.plays[k]), c = valOf(g.ms[k], g.plays[k]); return p > 0 ? perDayChange(c, curDays, p, prevDays) : c > 0 ? 'new' : null; };
     const metricCol = isPlays() ? 'plays' : 'ms';
     const sort = S.route.sort || { col: metricCol, dir: 'desc' };
     const cols = [

@@ -1,8 +1,8 @@
 // Overview: one sentence that says what happened, the day-by-hour picture, the top five of each kind (each linking to
 // its page), and how taste moved over time.
-import { S, act, totals, fromTo, isPlays, valOf, valText, playsLabel, tipFor, shortVal, unitFor, buckets, timeLabels, cssVar, words, cap, rangeName, pct, durUnit } from './core.js';
+import { S, act, totals, isPlays, valOf, valText, playsLabel, tipFor, shortVal, unitFor, buckets, timeLabels, cssVar, words, cap, rangeName, pct, durUnit } from './core.js';
 import { el, fmtInt, fmtDuration, tip, tapGate } from './charts.js';
-import { summary, ranked, civil, daysFrom, fmtDay } from './data.js';
+import { summary, ranked, fmtDay } from './data.js';
 import { spectrogram } from './spectrogram.js';
 import { grid } from './table.js';
 import { chart, tipHtml, esc, palette } from './viz.js';

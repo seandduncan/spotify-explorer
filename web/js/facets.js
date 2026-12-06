@@ -21,6 +21,7 @@ export function renderFacets(host) {
     const g = groupBy(v, idx, d.col, d.size, S.thr);
     let keys = []; for (let k = d.ordered ? d.from : 0; k < d.size; k++) if (g.any[k]) keys.push(k);
     if (dk === 'kind' && keys.length < 2) continue; // only music: nothing to choose
+    if (!keys.length && !(S.f.sets[dk]?.size || S.f.not[dk]?.size)) continue; // nothing here in this selection
     if (!d.ordered && dk !== 'kind') keys.sort((a, b) => valOf(g.ms[b], g.plays[b]) - valOf(g.ms[a], g.plays[a]));
     const total = keys.reduce((t, k) => t + valOf(g.ms[k], g.plays[k]), 0) || 1;
     const inc = dk === 'kind' ? S.f.kinds : S.f.sets[dk], exc = S.f.not[dk];
