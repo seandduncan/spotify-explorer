@@ -1,37 +1,58 @@
 // The Artists, Albums and Songs pages: a summary line, listening over the range, and a table of every one.
-import { S, act, ENT, totals, fromTo, isPlays, valOf, tipFor, pct, durUnit, unitFor, buckets, series, words, cap, shortDay, prevRange, cached, rangeName, plural } from './core.js';
+import { S, act, ENT, totals, fromTo, isPlays, valOf, tipFor, pct, durUnit, unitFor, buckets, series, words, cap, shortDay, prevRange, cached, rangeName, plural, copyFilters, fmtChange, slotFor } from './core.js';
 import { el, fmtInt } from './charts.js';
-import { mask, without, groupBy } from './data.js';
+import { mask, groupBy } from './data.js';
 import { grid } from './table.js';
 import { timeline } from './timeline.js';
 import { rowsOf } from './detail.js';
 
-const fmtChange = (x) => (x === 'new' ? 'new' : x == null ? '–' : `${x >= 0 ? '+' : '−'}${pct(Math.abs(x))}`);
 
-export const explorePage = (dk) => ({
+export const explorePage = (dk) => {
+  let tl = null, partOf = () => null, ht = 0;
+  const selKey = () => (S.route.sel?.[0]?.dk === dk ? S.route.sel[0].key : null);
+  const showPart = (k) => tl?.setPart(partOf(k), k == null ? 0 : slotFor(dk, k));
+  return {
   mount(root) {
     root.replaceChildren(
       el('p', { class: 'psum', id: 'esum' }),
       el('div', { class: 'tl-host', id: 'etl' }),
       el('div', { id: 'etable', class: 'gtable' }),
     );
+    // hovering a row shows its part of the timeline (delegated: the table rebuilds its rows)
+    const t = document.getElementById('etable');
+    t.addEventListener('pointerover', (e) => { const tr = e.target.closest('tbody tr'); if (!tr) return; clearTimeout(ht); ht = setTimeout(() => showPart(+tr.dataset.k), 60); });
+    t.addEventListener('pointerout', (e) => { if (e.relatedTarget && t.contains(e.relatedTarget) && e.relatedTarget.closest('tbody')) return; clearTimeout(ht); ht = setTimeout(() => showPart(selKey()), 60); });
+  },
+  // Stepping the panel with ↑/↓: move the selected row and the timeline's part, without rebuilding the page.
+  select() {
+    const k = selKey(), t = document.getElementById('etable');
+    t.querySelectorAll('tbody tr.sel').forEach(x => { x.classList.remove('sel'); x.removeAttribute('aria-current'); });
+    const tr = k == null ? null : t.querySelector(`tbody tr[data-k="${k}"]`);
+    if (tr) { tr.classList.add('sel'); tr.setAttribute('aria-current', 'true'); }
+    showPart(k);
   },
   update() {
     const v = S.v, d = v.dims[dk], w = words(), g = totals(dk);
     const keys = []; for (let k = 0; k < d.size; k++) if (g.any[k]) keys.push(k);
     const [a, b] = fromTo();
+    if (!keys.length) {
+      document.getElementById('esum').textContent = '';
+      document.getElementById('etl').replaceChildren(); tl = null;
+      document.getElementById('etable').replaceChildren(act.emptyState(w[`${dk}s`]));
+      return;
+    }
     // summary sentence (telephone test: say what matters)
     const tot = isPlays() ? g.plays.reduce((x, y) => x + y, 0) : g.ms.reduce((x, y) => x + y, 0);
     let top = -1; for (const k of keys) if (top < 0 || valOf(g.ms[k], g.plays[k]) > valOf(g.ms[top], g.plays[top])) top = k;
     document.getElementById('esum').textContent = keys.length
-      ? `${plural(keys.length, w[dk], w[`${dk}s`])} in ${rangeName(a, b).replace(/^All time$/, 'all your history')}. ${d.full ? d.full(top) : d.name(top)} leads with ${pct(valOf(g.ms[top], g.plays[top]) / (tot || 1))} of ${isPlays() ? 'plays' : 'listening'}.`
+      ? `${plural(keys.length, w[dk], w[`${dk}s`])} ${a === b ? 'on' : 'in'} ${rangeName(a, b).replace(/^All time$/, 'all your history')}. ${d.full ? d.full(top) : d.name(top)} leads with ${pct(valOf(g.ms[top], g.plays[top]) / (tot || 1))} of ${isPlays() ? 'plays' : 'listening'}.`
       : `No ${w[`${dk}s`]} in this selection.`;
     // timeline: all listening in grey, the open row's part in colour
     const bk = buckets(...S.span), sr = series(S.idx, bk), u = unitFor(Math.max(...sr.ms));
-    const partOf = (k) => (k == null ? null : series(rowsOf(dk, k), bk).val);
-    const selKey = S.route.sel?.[0]?.dk === dk ? S.route.sel[0].key : null;
-    const tl = timeline(document.getElementById('etl'), {
-      list: bk.list, g: bk.g, total: sr.val, part: partOf(selKey), label: `Listening by ${bk.g}`,
+    partOf = (k) => (k == null ? null : series(rowsOf(dk, k), bk).val);
+    const sk = selKey();
+    tl = timeline(document.getElementById('etl'), {
+      list: bk.list, g: bk.g, total: sr.val, part: partOf(sk), slot: sk == null ? 0 : slotFor(dk, sk), label: `Listening by ${bk.g}`, bounds: S.span,
       fmt: (x) => (isPlays() ? `${fmtInt(x)} plays` : u.fmt(x / u.div)),
       tipLines: (i) => tipFor(bk.list[i].label, sr.ms[i], sr.pl[i], [['Drag across bars to pick a range, or click one to zoom']]),
       onRange: (x, y) => act.setRange(x, y),
@@ -57,7 +78,7 @@ export const explorePage = (dk) => ({
       }
       // one point per year over the whole export (filters other than time apply), so shapes compare row to row
       const ny = v.y1 - v.y0 + 1, spark = new Float64Array(d.size * ny);
-      const allIdx = mask(v, { ...without(S.f, '__none'), from: null, to: null }), plays = isPlays();
+      const allIdx = mask(v, { ...copyFilters(), from: null, to: null }), plays = isPlays();
       for (let j = 0; j < allIdx.length; j++) { const i = allIdx[j]; spark[d.col[i] * ny + v.year[i] - v.y0] += plays ? (v.ms[i] >= S.thr ? 1 : 0) : v.ms[i]; }
       return { skips, songs, prev, pr, spark, ny };
     });
@@ -70,7 +91,7 @@ export const explorePage = (dk) => ({
     const cols = [
       { id: 'rank', kind: 'rank', label: '#', hidden: sort.col !== metricCol || sort.dir !== 'desc' },
       { id: 'name', kind: 'text', primary: true, label: cap(w[dk]), get: (k) => d.name(k).toLowerCase(), fmt: (k) => d.name(k), sub: d.sub ? (k) => d.sub(k) : null, swatch: dk === 'artist' ? (k) => S.colorOf.get(k) || 0 : undefined, csv: (k) => d.name(k) },
-      ...(d.sub ? [{ id: 'by', kind: 'text', label: 'Artist', hidden: true, get: (k) => d.sub(k), fmt: (k) => d.sub(k) }] : []),
+      ...(d.sub ? [{ id: 'by', kind: 'text', label: 'Artist', hidden: true, get: (k) => d.sub(k), fmt: (k) => d.sub(k), csv: (k) => d.sub(k) }] : []),
       { id: 'ms', kind: isPlays() ? 'num' : 'bar', label: 'Time', unit: u2.name, get: (k) => g.ms[k], fmt: (k) => u2.fmt(g.ms[k]), csv: (k) => (g.ms[k] / 3.6e6).toFixed(2), csvLabel: 'Hours' },
       { id: 'plays', kind: isPlays() ? 'bar' : 'num', label: 'Plays', get: (k) => g.plays[k], fmt: (k) => fmtInt(g.plays[k]) },
       { id: 'share', kind: 'num', label: 'Share', cls: 'opt', get: (k) => valOf(g.ms[k], g.plays[k]), fmt: (k) => pct(isPlays() ? g.plays[k] / (totPl || 1) : g.ms[k] / (totMs || 1)) },
@@ -86,23 +107,16 @@ export const explorePage = (dk) => ({
       id: `t-${dk}`, label: `${cap(w[`${dk}s`])}, ${rangeName(a, b)}`, noun: [w[dk], w[`${dk}s`]], keys, columns: cols, sort, pageSize: 100,
       onSort: (col, dir) => { S.route.sort = { col, dir }; act.render({ quiet: true, keepPanel: true }); },
       search: d.full ? (k) => d.full(k) : (k) => d.name(k), filterLabel: `Filter ${w[`${dk}s`]}`,
-      selected: selKey, csv: `${w[`${dk}s`]}-${rangeName(a, b).replace(/\W+/g, '-').toLowerCase()}`,
+      selected: sk, csv: `${w[`${dk}s`]}-${rangeName(a, b).replace(/\W+/g, '-').toLowerCase()}`,
       onOpen: (k, o) => (o.page ? act.go(dk, k) : act.open(dk, k, { step: o.step })),
       onFilter: (k) => act.toggle(dk, k), onExclude: (k) => act.exclude(dk, k),
       stepping: () => !!S.route.sel?.length,
       openHint: 'Open details. Shift+Enter opens its page; F filters by it.',
       actions: (k) => [
         { id: 'filter', label: (S.f.sets[dk]?.has(k) ? 'Unfilter' : 'Filter'), aria: `${S.f.sets[dk]?.has(k) ? 'Remove filter' : 'Filter by'} ${d.name(k)}`, fn: (x) => act.toggle(dk, x) },
-        { id: 'page', label: 'Page', aria: `Open ${d.name(k)} page`, fn: (x) => act.go(dk, x) },
+        { id: 'page', label: 'Open', aria: `Open ${d.name(k)} page`, fn: (x) => act.go(dk, x) },
       ],
     });
-    // hovering a row shows its part of the timeline
-    let ht = 0;
-    host.querySelector('tbody')?.addEventListener('pointerover', (e) => {
-      const tr = e.target.closest('tr'); if (!tr) return; clearTimeout(ht);
-      ht = setTimeout(() => tl.setPart(partOf(+tr.dataset.k)), 60);
-    });
-    host.querySelector('tbody')?.addEventListener('pointerleave', () => { clearTimeout(ht); ht = setTimeout(() => tl.setPart(partOf(S.route.sel?.[0]?.dk === dk ? S.route.sel[0].key : null)), 60); });
   },
-});
-export { ENT };
+  };
+};

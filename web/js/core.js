@@ -24,7 +24,7 @@ try { S.tz = new Intl.DateTimeFormat('en-US', { timeZone: S.tz }).resolvedOption
 
 // Filled in by app.js.
 export const act = {
-  render: () => {}, go: () => {}, toggle: () => {}, exclude: () => {}, only: () => {}, setRange: () => {}, open: () => {}, say: () => {},
+  render: () => {}, go: () => {}, toggle: () => {}, exclude: () => {}, setRange: () => {}, open: () => {}, say: () => {}, clearFilters: () => {}, emptyState: () => document.createElement('div'),
 };
 
 // ---- entities ----
@@ -46,11 +46,16 @@ export const fullOf = (dk, k) => { const d = S.v.dims[dk]; return d.full ? d.ful
 
 // One colour per artist for the whole dataset: the eight most-listened artists of all time keep their colour on every
 // page and in every filter. Everyone else is grey.
+// Ranked within music only, so podcasts never take a colour from an artist.
 export function assignColors() {
-  const v = S.v, all = new Int32Array(v.n); for (let i = 0; i < v.n; i++) all[i] = i;
-  const g = groupBy(v, all, v.dims.artist.col, v.dims.artist.size, 0);
+  const v = S.v, kc = v.dims.kind.col, out = [];
+  for (let i = 0; i < v.n; i++) if (kc[i] === 0) out.push(i);
+  const g = groupBy(v, Int32Array.from(out), v.dims.artist.col, v.dims.artist.size, 0);
   S.colorOf = new Map(ranked(g, 'ms').slice(0, 8).map((k, i) => [k, i + 1]));
 }
+
+// The colour slot an entity's own charts use: an artist's colour, or that of the artist an album or song is by.
+export const slotFor = (dk, k) => S.colorOf.get(dk === 'artist' ? k : dk === 'album' ? S.ds.trackCols.albumArtist[k] : S.ds.trackCols.songArtist[k]) || 0;
 
 // ---- filtering ----
 export function refresh() { S.idx = mask(S.v, S.f); gcache.clear(); S.span = span(); }
@@ -99,7 +104,7 @@ export function unitFor(maxMs) {
 export const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 export const monthYear = (d) => { const c = civil(d); return `${MONTHS[c.m - 1]} ${c.y}`; };
 export const longDay = (d) => new Date(Date.UTC(1970, 0, 1 + d)).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-export const shortDay = (d) => { const c = civil(d); return `${MONTHS[c.m - 1]} ${c.d}, ${c.y}`; };
+export const shortDay = (d) => { if (!(Math.abs(d) < 1e8)) return '–'; const c = civil(d); return `${MONTHS[c.m - 1]} ${c.d}, ${c.y}`; };
 
 // Names a range as precisely as it was picked: a day, a month, a year, a run of days or months.
 export function rangeName(a, b) {
@@ -156,11 +161,71 @@ export function heatScale(max, fmt, extra = {}) {
 }
 export const fmtClock = (ms) => { const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
 
-// Previous period of the same length, for change columns.
-export function prevRange() {
-  const [a, b] = fromTo(), L = b - a + 1;
-  if (S.f.from == null && S.f.to == null) return null;
-  const ca = civil(a), cb = civil(b);
-  if (ca.m === 1 && ca.d === 1 && cb.y === ca.y && b === daysFrom(cb.y, 12, 31)) return [daysFrom(ca.y - 1, 1, 1), daysFrom(ca.y - 1, 12, 31)];
-  return [a - L, a - 1];
+// Any plays between two days, under the current filters other than time?
+// Running counts of plays per day, so "any plays from a to b" is two lookups. Kept for the current filters (other
+// than time), and for everything; both are redone when the data or time zone changes.
+const cums = new Map(); let cumV = null;
+function cumFor(filtered) {
+  const f = S.f, v = S.v;
+  if (cumV !== v) { cums.clear(); cumV = v; }
+  const key = filtered ? JSON.stringify([[...f.kinds].sort(), Object.entries(f.sets).map(([k, x]) => [k, [...x].sort()]), Object.entries(f.not).map(([k, x]) => [k, [...x].sort()])]) : '*';
+  let c = cums.get(key);
+  if (!c) {
+    if (cums.size > 8) cums.clear();
+    const idx = filtered ? mask(v, { ...copyFilters(), from: null, to: null }) : null, n = filtered ? idx.length : v.n;
+    c = new Int32Array(v.maxDay - v.minDay + 2);
+    for (let j = 0; j < n; j++) c[v.day[filtered ? idx[j] : j] - v.minDay + 1]++;
+    for (let d = 1; d < c.length; d++) c[d] += c[d - 1];
+    cums.set(key, c);
+  }
+  return c;
 }
+export function hasPlays(a, b, { filtered = true } = {}) {
+  const v = S.v; if (!v) return true;
+  const c = cumFor(filtered);
+  const lo = Math.max(a, v.minDay) - v.minDay, hi = Math.min(b, v.maxDay) - v.minDay;
+  return hi >= lo && c[hi + 1] - c[lo] > 0;
+}
+// Step by the length of the current range: a year to the next year, a run of months by as many months, otherwise by
+// days. With skip, periods with no plays at all are passed over, so ‹ and › never land on an empty year.
+export function stepPlan(dir, { skip = true } = {}) {
+  const v = S.v;
+  if (S.f.from == null && S.f.to == null) return null;
+  let [a, b] = fromTo();
+  for (let n = 0; n < 500; n++) {
+    const p = stepOnce(a, b, dir);
+    if (!p || p[1] < v.minDay || p[0] > v.maxDay) return null;
+    if (!skip || hasPlays(p[0], p[1])) return p;
+    [a, b] = p;
+  }
+  return null;
+}
+function stepOnce(a, b, dir) {
+  const v = S.v, ca = civil(a), cb = civil(b), L = b - a + 1;
+  const mEnd = (y, m) => daysFrom(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1) - 1;
+  const yStart = (ca.m === 1 && ca.d === 1) || a === v.minDay, yEnd = (cb.m === 12 && cb.d === 31) || b === v.maxDay;
+  if (yStart && yEnd && ca.y === cb.y) { const y = ca.y + dir; return [daysFrom(y, 1, 1), daysFrom(y, 12, 31)]; }
+  if ((ca.d === 1 || a === v.minDay) && (b === mEnd(cb.y, cb.m) || b === v.maxDay) && L > 26) {
+    const months = (cb.y - ca.y) * 12 + cb.m - ca.m + 1;
+    const m0 = ca.y * 12 + ca.m - 1 + dir * months, m1 = m0 + months - 1;
+    return [daysFrom(Math.floor(m0 / 12), (m0 % 12) + 1, 1), mEnd(Math.floor(m1 / 12), (m1 % 12) + 1)];
+  }
+  return [a + dir * L, b + dir * L];
+}
+// The period before the current one, for change columns: the same period ‹ would go to. None when it starts before
+// your history does (a part-period would make every change look huge) or has no plays at all.
+export function prevRange() {
+  const p = stepPlan(-1, { skip: false });
+  if (!p || p[0] < S.v.minDay || !hasPlays(p[0], p[1])) return null;
+  return p;
+}
+// Filters with fresh sets, safe to change.
+export const copyFilters = (f = S.f) => ({ ...f, kinds: new Set(f.kinds), sets: Object.fromEntries(Object.entries(f.sets).map(([k, x]) => [k, new Set(x)])), not: Object.fromEntries(Object.entries(f.not).map(([k, x]) => [k, new Set(x)])) });
+// A change as text: "+12%", "−40%", "×12" for very large rises, "±0%" when it is too small to show.
+export const fmtChange = (x) => (x === 'new' ? 'new' : x == null || !isFinite(x) ? '–' : Math.abs(x) < 0.001 ? '±0%' : x >= 9 ? `×${fmtInt(Math.round(x + 1))}` : `${x >= 0 ? '+' : '−'}${pct(Math.abs(x))}`);
+// Change per day between two periods, so a part-year compares fairly with a whole one.
+export function perDayChange(val, days, pval, pdays) { return pval > 0 && days > 0 && pdays > 0 ? (val / days) / (pval / pdays) - 1 : null; }
+// Days of a year that your history covers.
+export function yearDays(y) { const v = S.v; return Math.max(0, Math.min(v.maxDay, daysFrom(y, 12, 31)) - Math.max(v.minDay, daysFrom(y, 1, 1)) + 1); }
+// Counts in facets and summaries: "2,005 h", "4.2 h", "35 min", or plays.
+export const fmtAmount = (x) => (isPlays() ? fmtInt(x) : x >= 3.6e7 ? `${fmtInt(x / 3.6e6)} h` : x >= 3.6e6 ? `${(x / 3.6e6).toFixed(1)} h` : x >= 60000 ? `${Math.round(x / 60000)} min` : x > 0 ? '<1 min' : '0');

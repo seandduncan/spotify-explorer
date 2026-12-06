@@ -55,6 +55,7 @@ function merge(opt) {
 export function chart(host, opt, events = {}) {
   const key = document.documentElement.dataset.theme;
   if (key !== themeKey) { for (const c of charts.values()) c.dispose(); charts.clear(); themeKey = key; }
+  sweep();
   let c = charts.get(host);
   if (!c || c.isDisposed()) { c = echarts.init(host, null, { renderer: 'canvas' }); charts.set(host, c); }
   c.off('click'); c.off('datazoom'); c.off('legendselectchanged');
@@ -63,7 +64,13 @@ export function chart(host, opt, events = {}) {
   for (const [ev, fn] of Object.entries(events)) c.on(ev, fn);
   return c;
 }
-export function resizeAll() { for (const c of charts.values()) if (!c.isDisposed()) c.resize(); }
+// Pages and the side panel rebuild their chart hosts: dispose the charts whose host has left the page.
+function sweep() { for (const [h, c] of charts) if (!h.isConnected) { c.dispose(); charts.delete(h); } }
+export function resizeAll() {
+  sweep();
+  for (const [h, c] of charts) if (!c.isDisposed() && (Math.abs(c.getWidth() - h.clientWidth) > 1 || Math.abs(c.getHeight() - h.clientHeight) > 1)) c.resize();
+}
+export const chartCount = () => charts.size;
 
 // Tooltip body: [[title], [value, label], ...] -> escaped HTML (values lead, labels follow). Classes only, no inline
 // styles, so the page's Content Security Policy can forbid inline styles. slot: categorical slot (1-8) for the key.

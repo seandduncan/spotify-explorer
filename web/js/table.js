@@ -3,6 +3,7 @@
 // side panel; row actions sit dimmed until the row is hovered or focused. The table is one tab stop: ↑/↓ move
 // between rows (and step the open panel along), Enter opens, Shift+Enter opens the full page, f filters, - excludes.
 import { el, sparkline, fmtInt } from './charts.js';
+import { act } from './core.js';
 
 const st = new WeakMap();
 
@@ -10,10 +11,9 @@ export function grid(host, o) {
   let s = st.get(host);
   if (!s || s.id !== o.id) { s = { id: o.id, q: '', shown: o.pageSize || 100, focusKey: null }; st.set(host, s); }
   const cols = o.columns.filter(c => !c.hidden);
-  // filter, then sort
+  // sort, then filter: a row keeps its rank when the filter box narrows the list
   let keys = o.keys;
   const q = s.q.trim().toLowerCase();
-  if (q && o.search) { const out = []; for (const k of keys) if (o.search(k).toLowerCase().includes(q)) out.push(k); keys = out; }
   const sc = cols.find(c => c.id === o.sort?.col) || null;
   if (sc && !o.presorted) {
     const dir = o.sort.dir === 'asc' ? 1 : -1, get = sc.get;
@@ -24,26 +24,28 @@ export function grid(host, o) {
       return (typeof a === 'string' ? a.localeCompare(b) : a - b) * dir;
     });
   }
+  const rankOf = new Map(); keys.forEach((k, i) => rankOf.set(k, i + 1));
+  if (q && o.search) { const out = []; for (const k of keys) if (o.search(k).toLowerCase().includes(q)) out.push(k); keys = out; }
   const total = keys.length, shown = Math.min(total, s.shown);
   const showKeys = keys.slice(0, shown);
 
   // toolbar
   const bar = el('div', { class: 'gtool' });
-  const count = el('p', { class: 'gcount', 'aria-live': 'polite' }, q
+  const count = el('p', { class: 'gcount' }, q
     ? `${fmtInt(total)} of ${fmtInt(o.keys.length)} ${o.keys.length === 1 ? o.noun[0] : o.noun[1]} match`
     : `${fmtInt(total)} ${total === 1 ? o.noun[0] : o.noun[1]}`);
   bar.append(count);
   if (o.search) {
     const box = el('input', { type: 'search', class: 'gfilter', placeholder: o.filterLabel || 'Filter', 'aria-label': o.filterLabel || 'Filter', 'data-fk': `${o.id}:filter`, spellcheck: 'false', autocomplete: 'off' });
     box.value = s.q;
-    let t; box.oninput = () => { clearTimeout(t); t = setTimeout(() => { s.q = box.value; s.shown = o.pageSize || 100; grid(host, o); const b = host.querySelector('.gfilter'); b.focus(); b.setSelectionRange(b.value.length, b.value.length); }, 120); };
+    let t; box.oninput = () => { clearTimeout(t); t = setTimeout(() => { s.q = box.value; s.shown = o.pageSize || 100; grid(host, o); const b = host.querySelector('.gfilter'); b.focus(); b.setSelectionRange(b.value.length, b.value.length); act.say(host.querySelector('.gcount')?.textContent || ''); }, 120); };
     box.onkeydown = (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); host.querySelector('tbody .gopen')?.focus(); } };
     bar.append(box);
   }
   if (o.extraTools) bar.append(...o.extraTools);
   if (o.csv) {
     const b = el('button', { type: 'button', class: 'btn sm quiet', 'data-fk': `${o.id}:csv` }, 'Download CSV');
-    b.onclick = () => downloadCsv(o.csv, cols, keys);
+    b.onclick = () => downloadCsv(o.csv, o.columns.filter(c => !c.hidden || c.csv), keys);
     bar.append(b);
   }
 
@@ -59,7 +61,7 @@ export function grid(host, o) {
     if (c.get && o.onSort && c.sortable !== false) {
       const b = el('button', { type: 'button', class: 'gsort', 'data-fk': `${o.id}:sort:${c.id}` }, c.label);
       if (sc === c) b.append(el('span', { class: 'arrow', 'aria-hidden': 'true' }, o.sort.dir === 'asc' ? '↑' : '↓'));
-      b.onclick = () => o.onSort(c.id, sc === c ? (o.sort.dir === 'asc' ? 'desc' : 'asc') : (c.kind === 'text' ? 'asc' : 'desc'));
+      b.onclick = () => { const dir = sc === c ? (o.sort.dir === 'asc' ? 'desc' : 'asc') : (c.kind === 'text' ? 'asc' : 'desc'); act.say(`Sorted by ${c.label}, ${dir === 'asc' ? 'ascending' : 'descending'}.`); o.onSort(c.id, dir); };
       th.append(b);
     } else th.textContent = c.label;
     if (c.unit) th.append(el('span', { class: 'unit' }, ` ${c.unit}`));
@@ -88,7 +90,7 @@ export function grid(host, o) {
     if (o.selected === k) tr.setAttribute('aria-current', 'true');
     cols.forEach((c, ci) => {
       const td = el('td', { class: `k-${c.kind}${c.cls ? ` ${c.cls}` : ''}` });
-      if (c.kind === 'rank') td.textContent = String(r + 1);
+      if (c.kind === 'rank') td.textContent = String(rankOf.get(k) ?? r + 1);
       else if (c.primary) {
         const b = el('button', { type: 'button', class: 'gopen', tabindex: -1, 'data-fk': `${o.id}:row:${k}` });
         const sw = c.swatch?.(k);
@@ -114,7 +116,6 @@ export function grid(host, o) {
         td.textContent = c.fmt ? c.fmt(k) : String(c.get(k) ?? '');
         if (c.sub) { const sub = c.sub(k); if (sub) td.append(el('span', { class: 'g2' }, sub)); }
       }
-      if (ci === 0 && !c.primary && c.kind !== 'rank') td.setAttribute('scope', 'row');
       tr.append(td);
     });
     if (o.actions) {
@@ -131,7 +132,7 @@ export function grid(host, o) {
   });
   t.append(tb);
   // roving focus: the selected row (or the first) is the table's tab stop
-  const start = tb.querySelector('tr.sel') || tb.querySelector(`tr[data-k="${s.focusKey}"]`) || tb.rows[0];
+  const start = tb.querySelector(`tr[data-k="${s.focusKey}"]`) || tb.querySelector('tr.sel') || tb.rows[0];
   if (start) start.querySelectorAll('button').forEach(x => { x.tabIndex = 0; });
   tb.addEventListener('focusin', (e) => { const tr = e.target.closest('tr'); if (tr && +tr.dataset.k !== s.focusKey) { tb.querySelectorAll('[tabindex="0"]').forEach(x => { if (!tr.contains(x)) x.tabIndex = -1; }); tr.querySelectorAll('button').forEach(x => { x.tabIndex = 0; }); s.focusKey = +tr.dataset.k; } });
   tb.addEventListener('keydown', (e) => {
@@ -139,14 +140,19 @@ export function grid(host, o) {
     const k = +tr.dataset.k;
     const step = { ArrowDown: tr.nextElementSibling, ArrowUp: tr.previousElementSibling, Home: tb.rows[0], End: tb.rows[tb.rows.length - 1] }[e.key];
     if (step !== undefined) {
-      e.preventDefault(); if (!step) return;
+      e.preventDefault();
+      if (!step) { if (e.key === 'ArrowDown') host.querySelector('.gmore button')?.focus(); return; }
       focusTo(step);
-      if (o.stepping?.()) o.onOpen?.(+step.dataset.k, { step: true });
+      if (o.stepping?.()) {
+        // Holding the key: move the row at once, open the panel when the key settles.
+        clearTimeout(s.stepT); const k2 = +step.dataset.k, go = () => o.onOpen?.(k2, { step: true });
+        if (e.repeat) s.stepT = setTimeout(go, 120); else go();
+      }
       return;
     }
     if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); o.onOpen?.(k, { page: true }); }
     else if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey && o.onFilter) { e.preventDefault(); o.onFilter(k); }
-    else if (e.key === '-' && o.onExclude) { e.preventDefault(); o.onExclude(k); }
+    else if (e.key === '-' && o.onExclude) { e.preventDefault(); const nb = tr.nextElementSibling || tr.previousElementSibling; s.focusKey = nb ? +nb.dataset.k : null; o.onExclude(k); }
   });
 
   const out = o.nocount ? [] : [bar];
@@ -163,13 +169,13 @@ export function grid(host, o) {
     out.push(more);
   }
   host.replaceChildren(...out);
-  return { keys, focusRow: (k) => focusTo(tb.querySelector(`tr[data-k="${k}"]`)) };
+  return { keys };
 }
-export const gridState = (host) => st.get(host);
 
 // CSV made in the browser and saved straight to disk: nothing is sent anywhere.
 function downloadCsv(name, cols, keys) {
-  const q = (x) => { const s = String(x ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  // A cell that starts with = + - @ is prefixed with ' so a spreadsheet never runs it as a formula.
+  const q = (x) => { let s = String(x ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d/.test(s)) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const use = cols.filter(c => c.kind !== 'spark' && c.kind !== 'rank' && (c.csv || c.fmt));
   const lines = [use.map(c => q(c.csvLabel || `${c.label}${c.unit ? ` (${c.unit})` : ''}`)).join(',')];
   for (const k of keys) lines.push(use.map(c => q(c.csv ? c.csv(k) : c.fmt(k))).join(','));

@@ -157,6 +157,15 @@ async function errorsSuite() {
   }
 }
 
+// Storage blocked (a privacy setting): the app still starts and imports.
+async function storageBlocked() {
+  const p = await page();
+  await p.ctx.addInitScript(() => { const deny = () => { throw new DOMException('denied', 'SecurityError'); }; Object.defineProperty(window, 'localStorage', { get: deny }); Object.defineProperty(window, 'sessionStorage', { get: deny }); });
+  await load(p);
+  check('errors.storage-blocked', (await p.$$('#ov-artist tbody tr')).length > 0 && !p.errors.some(e => e.includes('pageerror')), p.errors.join(' | ').slice(0, 200));
+  await p.ctx.close();
+}
+
 // ---------- suite: data (app engine vs an independent count in Node) ----------
 function reference(rowsFile, tz = 'America/New_York', thr = 30000, keep = null) {
   const { audio, video } = JSON.parse(readFileSync(rowsFile, 'utf8'));
@@ -276,6 +285,53 @@ async function flowsSuite() {
   check('flows.open-page', (await hash()).startsWith('#/artist/') && (await p.textContent('#ptitle')) === first, await hash());
   await p.goBack(); await settle(p);
   check('flows.back-to-list', (await hash()).startsWith('#/artists'), await hash());
+  // Back closes a panel opened from a row (it was its own history entry), and stays on the page
+  await p.click('#etable tbody tr:nth-child(2) .g1'); await settle(p);
+  await p.goBack(); await settle(p);
+  check('flows.back-closes-panel', !(await p.isVisible('#panel')) && (await hash()).startsWith('#/artists') && (await fk()) !== 'BODY', `${await hash()} / ${await fk()}`);
+  // charts follow their space: the timeline is redrawn at the host's width when the panel opens
+  await p.click('#etable tbody tr:nth-child(1) .g1'); await settle(p); await p.waitForTimeout(250);
+  const tlw = await p.evaluate(() => { const h = document.getElementById('etl'), s = h.querySelector('svg'); return [Math.round(h.clientWidth), Math.round(s?.getBoundingClientRect().width || 0)]; });
+  check('flows.timeline-fits-panel', Math.abs(tlw[0] - tlw[1]) <= 2, tlw.join(' vs '));
+  // the panel's down button steps like the key, and leaks no charts while stepping
+  const c0 = await p.evaluate(() => window.__LHE.charts());
+  for (let i = 0; i < 6; i++) { await p.click('#pNext'); await settle(p); }
+  const c1 = await p.evaluate(() => window.__LHE.charts());
+  check('flows.panel-next-button', (await p.textContent('#pTitle')) !== first, await p.textContent('#pTitle'));
+  check('flows.no-chart-leak', c1 <= c0 + 1, `${c0} -> ${c1}`);
+  for (let i = 0; i < 6; i++) { await p.click('#metric button[data-v=plays]'); await settle(p); await p.click('#metric button[data-v=ms]'); await settle(p); }
+  const c2 = await p.evaluate(() => window.__LHE.charts());
+  check('flows.no-chart-leak-rerender', c2 <= c0 + 1, `${c0} -> ${c2}`);
+  await p.click('#pClose'); await settle(p);
+  // stepping skips a period with no listening, and an empty period names the gap with ways out
+  const gap = await p.evaluate(() => {
+    const L = window.__LHE, v = L.S.v, mo = (y, m) => [L.days(y, m, 1), L.days(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1) - 1];
+    for (let y = v.y0; y <= v.y1; y++) for (let m = 1; m <= 12; m++) {
+      const r = mo(y, m); if (r[0] <= v.minDay || r[1] >= v.maxDay || L.hasPlays(...r)) continue;
+      let a = [y, m]; do { a = a[1] === 1 ? [a[0] - 1, 12] : [a[0], a[1] - 1]; } while (!L.hasPlays(...mo(...a)));
+      let b = [y, m]; do { b = b[1] === 12 ? [b[0] + 1, 1] : [b[0], b[1] + 1]; } while (!L.hasPlays(...mo(...b)));
+      return { empty: mo(y, m), before: mo(...a), after: mo(...b) };
+    }
+    return null;
+  });
+  if (!gap) check('flows.step-skips-empty', 'skip', 'the fixture has no empty month');
+  else {
+    await p.evaluate((r) => window.__LHE.setRange(r[0], r[1]), gap.after); await settle(p);
+    const want = await p.evaluate((r) => { const L = window.__LHE; L.setRange(r[0], r[1]); return null; }, gap.before).then(() => settle(p)).then(() => p.textContent('#tlabel'));
+    await p.evaluate((r) => window.__LHE.setRange(r[0], r[1]), gap.after); await settle(p);
+    await p.click('#tprev'); await settle(p);
+    check('flows.step-skips-empty', (await p.textContent('#tlabel')) === want, `${await p.textContent('#tlabel')} (want ${want})`);
+    await p.evaluate((r) => window.__LHE.setRange(r[0], r[1]), gap.empty); await settle(p);
+    const es = await p.evaluate(() => [...document.querySelectorAll('#etable .empty-state button')].map(b => b.textContent));
+    const h2 = (await p.textContent('#etable .empty-state h2').catch(() => '')) || '';
+    check('flows.empty-period-state', h2.startsWith('No listening in') && es.filter(t => t.startsWith('Go to')).length === 2 && es.includes('Show all time') && !(await p.$('#etl svg')), `${h2} | ${es.join(' | ')}`);
+  }
+  if (gap) { await p.click('#etable .empty-state button:text-is("Show all time")').catch(() => {}); await settle(p); check('flows.empty-period-way-out', (await p.textContent('#tlabel')) === 'All time'); }
+  await p.evaluate(() => window.__LHE.setRange(null, null)); await settle(p);
+  // generic tab title on entity pages: names never go into browser history
+  await go('artist', 0);
+  check('flows.title-has-no-name', !(await p.title()).includes(await p.textContent('#ptitle')), await p.title());
+  await go('artists');
   // facets: counts ignore their own selection; picking keeps focus
   const before = await p.$$eval('#facetList .facet:nth-of-type(2) .fcount', xs => xs.map(x => x.textContent).join());
   await p.focus('#facetList .facet:nth-of-type(2) .fpick'); await p.keyboard.press('Enter'); await settle(p);
@@ -471,7 +527,7 @@ async function perfSuite() {
   await p.ctx.close();
 }
 
-const SUITE_FNS = { errors: errorsSuite, data: dataSuite, flows: flowsSuite, layout: layoutSuite, a11y: a11ySuite, perf: perfSuite };
+const SUITE_FNS = { errors: async () => { await errorsSuite(); await storageBlocked(); }, data: dataSuite, flows: flowsSuite, layout: layoutSuite, a11y: a11ySuite, perf: perfSuite };
 for (const s of SUITES) { try { await SUITE_FNS[s](); } catch (e) { check(`${s}.crashed`, false, e.message.split('\n')[0]); } }
 await browser.close(); server.close();
 

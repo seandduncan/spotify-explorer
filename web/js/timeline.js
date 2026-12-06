@@ -7,21 +7,42 @@ import { civil, MONTHS } from './data.js';
 const NS = 'http://www.w3.org/2000/svg';
 const sv = (tag, attrs = {}) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) e.setAttribute(k, v); return e; };
 
-export function timeline(host, { list, g, total, part = null, fmt, tipLines, onRange, label, height = 112 }) {
-  const W = Math.max(280, host.clientWidth || 600), AX = 20, TOP = 16, H = height, PH = H - AX - TOP;
+// It redraws itself when its host changes width (the side panel opening, a window resize). bounds clamps a zoom to
+// the range on show, since week buckets can run past it. slot colours the part as the entity's own colour.
+export function timeline(host, o) {
+  const api = { o, setPart(p, slot) { o.part = p; if (slot !== undefined) o.slot = slot; api.draw(true); } };
+  api.draw = (partOnly) => draw(host, o, api, partOnly);
+  draw(host, o, api);
+  host._tlro?.disconnect();
+  let lastW = host.clientWidth;
+  const ro = host._tlro = new ResizeObserver(() => {
+    if (!host.isConnected) { ro.disconnect(); return; }
+    const w = host.clientWidth; if (!w || Math.abs(w - lastW) < 2) return;
+    lastW = w; const had = host.contains(document.activeElement);
+    draw(host, o, api); if (had) host.querySelector('.tl-wrap')?.focus({ preventScroll: true });
+  });
+  ro.observe(host);
+  return api;
+}
+function draw(host, o, api, partOnly) {
+  if (partOnly && api.parts) { api.parts.replaceChildren(); api.parts.setAttribute('class', `tl-part${o.slot ? ` c${o.slot}` : ''}`); if (o.part) for (let i = 0; i < o.list.length; i++) { const b = api.rect(i, o.part[i]); if (b) api.parts.append(b); } return; }
+  const { list, g, total, part = null, fmt, tipLines, label, height = 112, bounds } = o;
+  const onRange = (x, y) => o.onRange(bounds ? Math.max(bounds[0], x) : x, bounds ? Math.min(bounds[1], y) : y);
+  const W = Math.max(240, host.clientWidth || 600), AX = 20, TOP = 16, H = height, PH = H - AX - TOP;
   const n = list.length, max = Math.max(1e-9, ...total);
   const step = W / n, gap = step >= 6 ? 2 : step >= 3 ? 1 : 0, bw = Math.max(1, step - gap);
   const svg = sv('svg', { class: 'tl', width: W, height: H, viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true' });
   const grid = sv('line', { x1: 0, x2: W, y1: TOP, y2: TOP, class: 'tl-grid' }); svg.append(grid);
   const maxT = sv('text', { x: 0, y: TOP - 4, class: 'tl-max' }); maxT.textContent = fmt(max); svg.append(maxT);
   svg.append(sv('line', { x1: 0, x2: W, y1: TOP + PH + 0.5, y2: TOP + PH + 0.5, class: 'tl-base' }));
-  const bars = sv('g', { class: 'tl-tot' }), parts = sv('g', { class: 'tl-part' });
+  const bars = sv('g', { class: 'tl-tot' }), parts = sv('g', { class: `tl-part${o.slot ? ` c${o.slot}` : ''}` });
   const r = Math.min(2, bw / 2);
   const rect = (i, val, cls) => {
     if (!(val > 0)) return null;
     const h = Math.max(1, (val / max) * PH), x = i * step + gap / 2;
     return sv('path', { d: roundTop(x, TOP + PH - h, bw, h, r), class: cls });
   };
+  api.rect = rect; api.parts = parts;
   for (let i = 0; i < n; i++) { const b = rect(i, total[i]); if (b) bars.append(b); }
   if (part) for (let i = 0; i < n; i++) { const b = rect(i, part[i]); if (b) parts.append(b); }
   svg.append(bars, parts);
@@ -86,16 +107,10 @@ export function timeline(host, { list, g, total, part = null, fmt, tipLines, onR
       wrap.setAttribute('aria-valuenow', String(ki + 1));
       wrap.setAttribute('aria-valuetext', lines.map(x => x.filter(Boolean).join(' ')).join(', '));
     } else if (e.key === 'Enter' && ki >= 0) { e.preventDefault(); tip(null, null); onRange(list[ki].a, list[ki].b); }
-    else if (e.key === 'Escape') { down = null; sel.setAttribute('visibility', 'hidden'); cur.setAttribute('visibility', 'hidden'); tip(null, null); }
+    else if (e.key === 'Escape' && (ki >= 0 || down)) { e.stopPropagation(); down = null; sel.setAttribute('visibility', 'hidden'); cur.setAttribute('visibility', 'hidden'); tip(null, null); ki = -1; }
   });
   wrap.addEventListener('blur', () => { cur.setAttribute('visibility', 'hidden'); tip(null, null); ki = -1; });
   host.replaceChildren(wrap);
-  return {
-    setPart(p) {
-      parts.replaceChildren();
-      if (p) for (let i = 0; i < n; i++) { const b = rect(i, p[i]); if (b) parts.append(b); }
-    },
-  };
 }
 function roundTop(x, y, w, h, r) {
   r = Math.min(r, h);

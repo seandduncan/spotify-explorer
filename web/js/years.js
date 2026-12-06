@@ -1,8 +1,8 @@
 // Years: one row per year (what changed, how concentrated, how much was new), the year-by-month grid, every day of
 // one year, the top ten artists of each year side by side, and discoveries.
-import { S, act, isPlays, valOf, valText, tipFor, pct, durUnit, cssVar, words, cap, cached, heatScale, longDay, timeLabels } from './core.js';
+import { S, act, isPlays, valOf, valText, tipFor, pct, durUnit, cssVar, words, cap, cached, heatScale, longDay, timeLabels, copyFilters, fmtChange, yearDays, perDayChange } from './core.js';
 import { el, fmtInt, fmtDuration, compact, heatmap, tapGate } from './charts.js';
-import { mask, without, civil, daysFrom, MONTHS, fmtDay, isoDay, parseIso } from './data.js';
+import { mask, civil, daysFrom, MONTHS, fmtDay, isoDay, parseIso } from './data.js';
 import { grid } from './table.js';
 import { chart, tipHtml } from './viz.js';
 import { tableView } from './overview.js';
@@ -10,7 +10,7 @@ import { tableView } from './overview.js';
 function yearData() {
   return cached('years', () => {
     const v = S.v, ny = v.y1 - v.y0 + 1, A = v.dims.artist, plays = isPlays();
-    const idx = mask(v, { ...without(S.f, '__none'), from: null, to: null });
+    const idx = mask(v, { ...copyFilters(), from: null, to: null });
     const Y = Array.from({ length: ny }, (_, i) => ({ y: v.y0 + i, ms: 0, pl: 0, rows: 0, days: new Set(), art: new Map(), newVal: 0, val: 0 }));
     for (let j = 0; j < idx.length; j++) {
       const i = idx[j], r = Y[v.year[i] - v.y0], x = plays ? (v.ms[i] >= S.thr ? 1 : 0) : v.ms[i];
@@ -27,13 +27,11 @@ function yearData() {
       // whole year covered by the export?
       r.partial = r.y === v.y0 ? v.minDay > daysFrom(r.y, 1, 7) : r.y === v.y1 ? v.maxDay < daysFrom(r.y, 12, 24) : false;
     }
+    // Compared per day of your history in each year (leap years have 366), the same as the year panel.
     for (let i = 1; i < Y.length; i++) {
       const a = Y[i], b = Y[i - 1];
-      if (!b.val) { a.change = null; continue; }
-      // a partial year is compared per day of the export it covers
-      const span = (r) => (r.partial ? Math.max(1, Math.min(v.maxDay, daysFrom(r.y, 12, 31)) - Math.max(v.minDay, daysFrom(r.y, 1, 1)) + 1) : 365);
-      a.change = (a.val / span(a)) / (b.val / span(b)) - 1;
-      a.perDay = a.partial || b.partial;
+      a.change = perDayChange(a.val, yearDays(a.y), b.val, yearDays(b.y));
+      a.noPrev = !b.val;
     }
     return Y;
   });
@@ -66,7 +64,6 @@ export const yearsPage = {
   resize() { renderCalendar(); },
 };
 
-const fmtChange = (x) => (x == null ? '–' : `${x >= 0 ? '+' : '−'}${pct(Math.abs(x))}`);
 function renderYearTable() {
   const v = S.v, Y = yearData(), w = words(), [a, b] = S.span;
   const keys = Y.filter(r => r.rows && daysFrom(r.y, 12, 31) >= a && daysFrom(r.y, 1, 1) <= b).map(r => r.y);
@@ -82,17 +79,17 @@ function renderYearTable() {
       { id: 'year', kind: 'text', primary: true, label: 'Year', get: (y) => y, fmt: (y) => String(y), sub: (y) => (R(y).partial ? (y === v.y0 ? `from ${fmtDay(v.minDay).replace(/, \d+$/, '')}` : `to ${fmtDay(v.maxDay).replace(/, \d+$/, '')}`) : null) },
       { id: 'ms', kind: isPlays() ? 'num' : 'bar', label: 'Time', cls: isPlays() ? 'opt' : null, unit: u.name, get: (y) => R(y).ms, fmt: (y) => u.fmt(R(y).ms) },
       { id: 'plays', kind: isPlays() ? 'bar' : 'num', label: 'Plays', cls: isPlays() ? null : 'opt', get: (y) => R(y).pl, fmt: (y) => fmtInt(R(y).pl) },
-      { id: 'change', kind: 'change', label: 'vs year before', get: (y) => R(y).change, fmt: (y) => `${fmtChange(R(y).change)}${R(y).perDay && R(y).change != null ? ' a day' : ''}` },
+      { id: 'change', kind: 'change', label: 'vs year before', title: 'Change in listening per day, so a part-year compares fairly', get: (y) => R(y).change, fmt: (y) => (R(y).noPrev && y > v.y0 ? `No ${y - 1}` : fmtChange(R(y).change)) },
       { id: 'artists', kind: 'num', label: cap(w.artists), cls: 'opt', get: (y) => R(y).artists, fmt: (y) => fmtInt(R(y).artists) },
-      { id: 'new', kind: 'num', label: 'New share', title: 'Share of listening that went to artists first heard that year', cls: 'opt', get: (y) => (R(y).val ? R(y).newVal / R(y).val : 0), fmt: (y) => (y === v.y0 ? '–' : pct(R(y).val ? R(y).newVal / R(y).val : 0)) },
-      { id: 'top10', kind: 'num', label: 'Top 10', title: 'Share of listening that went to the year\u2019s ten most-played artists', cls: 'opt2', get: (y) => R(y).top10, fmt: (y) => pct(R(y).top10) },
-      { id: 'perday', kind: 'num', label: 'Per day', title: 'Listening on a day you listened at all', cls: 'opt2', get: (y) => R(y).ms / (R(y).nDays || 1), fmt: (y) => fmtDuration(R(y).ms / (R(y).nDays || 1)) },
+      { id: 'new', kind: 'num', label: 'To new artists', title: 'Share of listening that went to artists first heard that year', cls: 'opt', get: (y) => (R(y).val ? R(y).newVal / R(y).val : 0), fmt: (y) => (y === v.y0 ? '–' : pct(R(y).val ? R(y).newVal / R(y).val : 0)) },
+      { id: 'top10', kind: 'num', label: 'Top 10 share', title: 'Share of listening that went to the year\u2019s ten most-played artists', cls: 'opt2', get: (y) => R(y).top10, fmt: (y) => pct(R(y).top10) },
+      { id: 'perday', kind: 'num', label: 'Per listening day', title: 'Listening on a day you listened at all', cls: 'opt2', get: (y) => R(y).ms / (R(y).nDays || 1), fmt: (y) => fmtDuration(R(y).ms / (R(y).nDays || 1)) },
       { id: 'top', kind: 'text', label: 'Top artist', cls: 'opt3', get: (y) => (R(y).top[0] != null ? v.dims.artist.name(R(y).top[0]).toLowerCase() : ''), fmt: (y) => (R(y).top[0] != null ? `${v.dims.artist.name(R(y).top[0])} (${pct(R(y).topShare)})` : '–') },
     ],
     onOpen: (y, o) => (o.page ? act.setRange(daysFrom(y, 1, 1), daysFrom(y, 12, 31)) : act.open('year', y, { step: o.step })),
     stepping: () => S.route.sel?.[0]?.dk === 'year',
     openHint: 'Open details. Shift+Enter shows this year everywhere.',
-    actions: (y) => [{ id: 'show', label: 'Show', aria: `Show ${y} everywhere`, fn: (x) => act.setRange(daysFrom(x, 1, 1), daysFrom(x, 12, 31)) }],
+    actions: (y) => [{ id: 'show', label: 'Show year', aria: `Show ${y} everywhere`, fn: (x) => act.setRange(daysFrom(x, 1, 1), daysFrom(x, 12, 31)) }],
     csv: 'years',
   });
 }
@@ -101,11 +98,12 @@ function renderYearMonth() {
   const v = S.v, idx = S.idx, ny = v.y1 - v.y0 + 1;
   const ms = Array.from({ length: ny }, () => new Float64Array(12)), pl = Array.from({ length: ny }, () => new Uint32Array(12));
   for (let j = 0; j < idx.length; j++) { const i = idx[j], r = v.year[i] - v.y0, c = v.dims.month.col[i] - 1; ms[r][c] += v.ms[i]; if (v.ms[i] >= S.thr) pl[r][c]++; }
-  const yrs = Array.from({ length: ny }, (_, i) => String(v.y0 + i));
+  const empty = (r) => !ms[r].some(x => x > 0);
+  const yrs = Array.from({ length: ny }, (_, i) => (empty(i) ? `${v.y0 + i}, none` : String(v.y0 + i)));
   heatmap(document.getElementById('yearmonth'), {
     rows: yrs, cols: MONTHS, values: (isPlays() ? pl : ms).map(r => [...r]), showValues: true, label: 'Listening by year and month', cornerLabel: 'Year',
     fmt: isPlays() ? fmtInt : (x) => (x < 3.6e6 ? '<1h' : `${compact(x / 3.6e6)}h`),
-    tipLines: (r, c) => tipFor(`${MONTHS[c]} ${yrs[r]}`, ms[r][c], pl[r][c], [['Click to show this month']]),
+    tipLines: (r, c) => tipFor(`${MONTHS[c]} ${v.y0 + r}`, ms[r][c], pl[r][c], [['Click to show this month']]),
     onCell: (r, c) => { const y = v.y0 + r; act.setRange(daysFrom(y, c + 1, 1), daysFrom(c === 11 ? y + 1 : y, c === 11 ? 1 : c + 2, 1) - 1); },
     onRow: (r) => { const y = v.y0 + r; act.setRange(daysFrom(y, 1, 1), daysFrom(y, 12, 31)); },
     onCol: (c) => act.toggle('month', c + 1),

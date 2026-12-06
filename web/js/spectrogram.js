@@ -16,7 +16,7 @@ function lut() {
 }
 
 export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange, onHour, tipLines, tip, announce, onLayout }) {
-  const W = Math.max(300, host.clientWidth);
+  const W = Math.max(240, host.clientWidth);
   const narrow = W < 640;
   const L = narrow ? 34 : 46, R = 6, rowH = narrow ? 6 : 8, H1 = rowH * 24, GAP = 8, H2 = narrow ? 40 : 56, AX = 22;
   const H = H1 + GAP + H2 + AX;

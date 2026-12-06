@@ -2,8 +2,9 @@
 import { loadDataset, saveDataset, clearDataset } from './store.js';
 import { derive, mask, groupBy, ranked, summary, emptyFilters, civil, daysFrom, isoDay, parseIso, KIND_NAMES, DOW, hourName } from './data.js';
 import { el, tip, dataTable, fmtInt, fmtDuration } from './charts.js';
-import { echarts, resizeAll, TEST } from './viz.js';
-import { S, act, $, store, DEFAULT_TZ, FALLBACK_TZ, ENT, refresh, assignColors, rangeName, words, cap, fromTo, shortDay } from './core.js';
+import { MONTHS } from './data.js';
+import { echarts, resizeAll, TEST, chartCount } from './viz.js';
+import { S, act, $, store, DEFAULT_TZ, FALLBACK_TZ, ENT, refresh, assignColors, rangeName, words, cap, fromTo, shortDay, stepPlan, hasPlays } from './core.js';
 import { overviewPage } from './overview.js';
 import { explorePage } from './explore.js';
 import { yearsPage } from './years.js';
@@ -102,7 +103,11 @@ function fillTimePop() {
     opt('Last 12 months', () => setRange(v.maxDay - 364, null), S.f.to == null && S.f.from === v.maxDay - 364),
   );
   const years = el('div', { class: 'tyears', role: 'group', 'aria-label': 'Years' });
-  for (let y = v.y1; y >= v.y0; y--) years.append(opt(String(y), () => setRange(daysFrom(y, 1, 1), daysFrom(y, 12, 31)), cur === String(y)));
+  for (let y = v.y1; y >= v.y0; y--) {
+    const b = opt(String(y), () => setRange(daysFrom(y, 1, 1), daysFrom(y, 12, 31)), cur === String(y));
+    if (!hasPlays(daysFrom(y, 1, 1), daysFrom(y, 12, 31))) { b.disabled = true; b.title = `No listening in ${y}`; b.setAttribute('aria-label', `${y}, no listening`); b.classList.add('none'); }
+    years.append(b);
+  }
   const custom = el('form', { class: 'tcustom' });
   const f = el('label', { class: 'field sm' }, 'From '), t = el('label', { class: 'field sm' }, 'To ');
   const fi = el('input', { type: 'date', min: isoDay(v.minDay), max: isoDay(v.maxDay) }), ti = el('input', { type: 'date', min: isoDay(v.minDay), max: isoDay(v.maxDay) });
@@ -112,33 +117,18 @@ function fillTimePop() {
   custom.onsubmit = (e) => { e.preventDefault(); const x = parseIso(fi.value), y = parseIso(ti.value); if (x == null || y == null) { say('Enter both dates.'); return; } closePop(); setRange(x, y); };
   box.replaceChildren(quick, el('h3', {}, 'Year'), years, el('h3', {}, 'Dates'), custom);
 }
-// Step by the length of the current range: a year to the next year, a run of months by as many months, otherwise by days.
-function stepPlan(dir) {
-  const v = S.v, [a, b] = fromTo();
-  if (S.f.from == null && S.f.to == null) return null;
-  const ca = civil(a), cb = civil(b), L = b - a + 1;
-  const mEnd = (y, m) => daysFrom(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1) - 1;
-  const yStart = (ca.m === 1 && ca.d === 1) || a === v.minDay, yEnd = (cb.m === 12 && cb.d === 31) || b === v.maxDay;
-  let na, nb;
-  if (yStart && yEnd && ca.y === cb.y) { const y = ca.y + dir; na = daysFrom(y, 1, 1); nb = daysFrom(y, 12, 31); }
-  else if ((ca.d === 1 || a === v.minDay) && (b === mEnd(cb.y, cb.m) || b === v.maxDay) && L > 26) {
-    const months = (cb.y - ca.y) * 12 + cb.m - ca.m + 1;
-    const m0 = ca.y * 12 + ca.m - 1 + dir * months, m1 = m0 + months - 1;
-    na = daysFrom(Math.floor(m0 / 12), (m0 % 12) + 1, 1); nb = mEnd(Math.floor(m1 / 12), (m1 % 12) + 1);
-  } else { na = a + dir * L; nb = b + dir * L; }
-  if (nb < v.minDay || na > v.maxDay) return null;
-  return [na, nb];
-}
 function step(dir) { const p = stepPlan(dir); if (p) setRange(p[0], p[1]); }
 $('tprev').onclick = () => step(-1);
 $('tnext').onclick = () => step(1);
 function renderTime() {
-  const [a, b] = fromTo(), name = rangeName(a, b);
+  const [a, b] = fromTo(), name = rangeName(a, b), ca = civil(a), cb = civil(b);
+  const md = (c) => `${MONTHS[c.m - 1]} ${c.d}`;
   $('tlabel').textContent = name;
-  $('tsub').textContent = name === 'All time' ? `${shortDay(a)} to ${shortDay(b)}` : /^\d{4}$/.test(name) || a === b ? '' : `${fmtInt(b - a + 1)} days`;
-  $('trange').setAttribute('aria-label', `Time range: ${name}. Change`);
+  $('tsub').textContent = name === 'All time' || /^\d{4}$/.test(name) ? (ca.y === cb.y ? `${md(ca)} to ${md(cb)}, ${cb.y}` : `${shortDay(a)} to ${shortDay(b)}`) : a === b ? '' : `${fmtInt(b - a + 1)} days`;
+  $('trange').setAttribute('aria-label', `${name}${$('tsub').textContent ? `, ${$('tsub').textContent}` : ''}. Change the time range`);
   for (const [id, dir] of [['tprev', -1], ['tnext', 1]]) {
     const p = stepPlan(dir), btn = $(id);
+    if (!p && document.activeElement === btn) $('trange').focus();
     btn.disabled = !p;
     const lab = p ? `${dir < 0 ? 'Previous' : 'Next'} period: ${rangeName(Math.max(p[0], S.v.minDay), Math.min(p[1], S.v.maxDay))}` : `${dir < 0 ? 'Previous' : 'Next'} period`;
     btn.setAttribute('aria-label', lab); btn.title = `${lab} (${dir < 0 ? '[' : ']'})`;
@@ -217,7 +207,11 @@ function start(ds, fresh = false) {
     $('wmain').classList.add('hide'); $('app').classList.remove('hide');
     mounted = null;
     busy(); render({ quiet: true });
-    if (fresh) afterRender(() => { $('ptitle').focus({ preventScroll: true }); say(`Loaded. ${$('headline')?.textContent || ''}`); });
+    afterRender(() => {
+      if (fresh) $('ptitle').focus({ preventScroll: true });
+      if (fresh || badLink) say(`${badLink ? 'That link is for another export or no longer matches, so it opened here instead. ' : 'Loaded. '}${$('ptitle').textContent}. ${$('headline')?.textContent || $('tlabel').textContent}`);
+      badLink = false;
+    });
   }, 20);
 }
 
@@ -263,6 +257,7 @@ function readHash() {
   if ((f.from != null && f.from > S.v.maxDay) || (f.to != null && f.to < S.v.minDay)) { f.from = null; f.to = null; }
   S.f = f;
   const [, page = '', id] = path.split('/');
+  badLink = !!page && !PAGES[page] && !(DETAIL.has(page) && sameData && /^\d+$/.test(id || '') && +id < S.v.dims[page].size);
   const route = { page: 'overview', id: null, sel: [], sort: null };
   if (PAGES[page]) route.page = page;
   else if (DETAIL.has(page) && sameData && /^\d+$/.test(id || '') && +id < S.v.dims[page].size) { route.page = page; route.id = +id; }
@@ -274,7 +269,7 @@ function readHash() {
   }
   S.route = route;
 }
-let lastSeen = '';
+let lastSeen = '', badLink = false;
 const onNav = () => { if (!S.v || location.hash === lastSeen) return; readHash(); render({ quiet: true, announce: true, fromHistory: true }); };
 addEventListener('hashchange', onNav);
 addEventListener('popstate', onNav);
@@ -304,7 +299,7 @@ function setRange(a, b) {
 // Open a page. Pages keep the time range and filters; sort, the table filter and the panel start fresh.
 function go(page, id = null) {
   closePop(false);
-  document.body.classList.remove('facets-open');
+  setSheet(false);
   S.route = { page, id, sel: [], sort: null };
   render({ nav: true });
 }
@@ -315,7 +310,8 @@ function open(dk, key, { push: drill = false, step: stepIt = false } = {}) {
   if (!drill) panelReturn = document.activeElement?.dataset?.fk || panelReturn;
   S.route.sel = drill && was ? [...S.route.sel, { dk, key }] : [{ dk, key }];
   // Opened from a table row: focus stays on the row so ↑/↓ can step through the list with the panel following.
-  const fromRow = !drill && document.activeElement?.closest?.('#main tbody');
+  // Below 1440px the panel covers the table, so focus moves into it instead.
+  const fromRow = !drill && document.activeElement?.closest?.('#main tbody') && matchMedia('(min-width: 1440px)').matches;
   render({ quiet: true, panel: stepIt ? 'step' : fromRow ? 'keep' : 'focus', replace: stepIt });
   if (!stepIt && fromRow) afterRender(() => say(`${$('pTitle').textContent} is open in the side panel. Up and down arrows move through the list; Escape closes it.`));
 }
@@ -325,6 +321,16 @@ function closePanel() {
   render({ quiet: true, panel: 'closed', fk: panelReturn || 'main' });
   return true;
 }
+// ↑/↓ buttons in the panel: step to the next or previous row of the page's table.
+function stepPanel(dir) {
+  const tr = $('main').querySelector('tbody tr.sel'); if (!tr) return;
+  const nb = dir > 0 ? tr.nextElementSibling : tr.previousElementSibling; if (!nb) return;
+  const top = S.route.sel[0];
+  open(top.dk, top.dk === 'year' ? +nb.dataset.k : +nb.dataset.k, { step: true });
+}
+$('pPrev').onclick = () => stepPanel(-1);
+$('pNext').onclick = () => stepPanel(1);
+$('pBack').onclick = () => backPanel();
 function backPanel() {
   if (!S.route.sel?.length) return false;
   if (S.route.sel.length === 1) return closePanel();
@@ -332,7 +338,23 @@ function backPanel() {
   render({ quiet: true, panel: 'focus' });
   return true;
 }
-Object.assign(act, { render, go, toggle, exclude, setRange, open, say });
+function clearFilters() { const a = S.f.from, b = S.f.to; S.f = emptyFilters(); S.f.from = a; S.f.to = b; render({ fk: 'trange' }); afterRender(() => say(`Filters cleared. ${fmtInt(S.idx.length)} streams match.`)); }
+// What to show when a page has nothing in it: name the gap, then the ways out (a nearby period with listening,
+// all time, or removing a filter).
+function emptyState(noun) {
+  const box = el('div', { class: 'empty-state', role: 'status' }), btns = el('div', { class: 'pactions' });
+  const [a, b] = fromTo(), name = rangeName(a, b), chips = chipList();
+  const noData = !hasPlays(a, b) && (!chips.length || !hasPlays(a, b, { filtered: false }));
+  box.append(el('h2', {}, noData ? `No listening ${a === b ? 'on' : 'in'} ${name}` : `No ${noun} ${a === b ? 'on' : 'in'} ${name} with these filters`));
+  box.append(el('p', {}, noData ? 'Your history has a gap here.' : 'Remove a filter, or pick another time range.'));
+  const btn = (label, fk, fn, cls = 'btn') => { const x = el('button', { type: 'button', class: cls, 'data-fk': fk }, label); x.onclick = fn; btns.append(x); };
+  for (const dir of [-1, 1]) { const p = stepPlan(dir); if (p) btn(`Go to ${rangeName(Math.max(p[0], S.v.minDay), Math.min(p[1], S.v.maxDay))}`, `empty:${dir}`, () => setRange(p[0], p[1])); }
+  if (S.f.from != null || S.f.to != null) btn('Show all time', 'empty:all', () => setRange(null, null));
+  if (!noData) chips.forEach(([text, off], i) => btn(`Remove ${text}`, `empty:chip:${i}`, () => { off(); }, 'btn quiet'));
+  box.append(btns);
+  return box;
+}
+Object.assign(act, { render, go, toggle, exclude, setRange, open, say, clearFilters, emptyState });
 
 // ---------- render ----------
 // Every action goes through render(): the page dims at once, the change goes into history so Back undoes it,
@@ -353,18 +375,27 @@ function render(opts = {}) {
     if (my !== gen) return;
     const o = pendingOpts; pendingOpts = {};
     const before = lastFilters;
-    push = !o.fromHistory && !o.replace && (lastFilters != null) && (!o.quiet || o.nav || o.panel === 'focus' || o.panel === 'closed');
+    push = !o.fromHistory && !o.replace && (lastFilters != null) && (!o.quiet || o.nav || o.panel === 'focus' || o.panel === 'keep' || o.panel === 'closed');
+    const was = mounted;
     renderNow(o);
     push = false;
     $('app').classList.remove('dimmed');
     S.pending = false;
     const now = filterKey();
+    const lost = () => { const x = document.activeElement; return !x || x === document.body || !x.isConnected || !!x.closest('.hide') || !x.getClientRects().length; };
     if (o.nav) { $('ptitle').focus({ preventScroll: true }); scrollTo(0, 0); say($('ptitle').textContent); }
+    else if (o.fromHistory && (was !== mounted || lost())) {
+      // Back or Forward: return to the row that was open, else the page title.
+      const row = panelReturn && document.querySelector(`[data-fk="${CSS.escape(panelReturn)}"]`);
+      (S.route.sel?.length ? $('pTitle') : row || $('ptitle')).focus({ preventScroll: true });
+    }
     else if (o.panel === 'focus') $('pTitle').focus({ preventScroll: true });
     else if (o.fk && (o.panel === 'closed' || !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) {
       const f = o.fk;
-      let t = f === 'chips' ? ($('chips').querySelector('button') || $('q')) : f === 'q' ? $('q') : f === 'main' ? $('main') : document.querySelector(`[data-fk="${CSS.escape(f)}"]`);
-      if (!t) { const host = document.getElementById(f.split(':')[0]); t = host?.querySelector('[tabindex="0"], button') || $('ptitle'); }
+      let t = f === 'chips' ? ($('chips').querySelector('button') || $('trange')) : f === 'q' ? $('q') : f === 'main' ? $('main') : f === 'trange' ? $('trange') : document.querySelector(`[data-fk="${CSS.escape(f)}"]`);
+      if (!t && f.startsWith('chip:')) { const cs = $('chips').querySelectorAll('.chip'); t = cs[Math.min(+f.slice(5), cs.length - 1)] || $('trange'); }
+      // A row that went away (excluded, filtered out): the table's tab stop, which is the row next to it.
+      if (!t) { const pre = f.split(':')[0]; t = document.querySelector(`[data-fk^="${CSS.escape(pre)}:row:"][tabindex="0"]`) || document.getElementById(pre)?.querySelector('[tabindex="0"], button') || $('ptitle'); }
       const heat = t.closest?.('table.heat');
       if (heat) heat.querySelectorAll('[tabindex="0"]').forEach(x => { if (x !== t) x.tabIndex = -1; });
       t.focus({ preventScroll: o.panel !== 'closed' });
@@ -379,12 +410,20 @@ let flip = false;
 function say(msg) { flip = !flip; $('announce').textContent = msg + (flip ? '\u00a0' : ''); }
 
 function renderNow(o = {}) {
+  const r = S.route, key = `${r.page}/${r.id ?? ''}|${document.documentElement.dataset.theme}`;
+  // Stepping the panel with ↑/↓ changes nothing but the open row: move the selection and redraw the panel only.
+  if (o.panel === 'step' && mounted === key && current?.select && filterKey() === lastFilters) {
+    writeHash(); lastSeen = location.hash;
+    current.select(); renderPanel(o);
+    return;
+  }
   refresh();
   writeHash(); lastSeen = location.hash;
   lastFilters = filterKey();
-  const r = S.route, key = `${r.page}/${r.id ?? ''}|${document.documentElement.dataset.theme}`;
   const entry = PAGES[r.page] || { title: '', page: detailPage(r.page) };
   if (mounted !== key) { current = entry.page; current.mount($('page')); mounted = key; document.body.dataset.page = r.page; }
+  // The panel's space is set before the page draws, so charts get the width they will have.
+  document.body.classList.toggle('panel-open', !!S.route.sel?.length);
   renderShell(entry);
   current.update();
   renderPanel(o);
@@ -402,12 +441,13 @@ function renderShell(entry) {
       const owner = r.page === 'album' ? S.ds.trackCols.albumArtist[r.id] : S.ds.trackCols.songArtist[r.id];
       crumbs.append(el('a', { href: hashFor({ page: 'artist', id: owner, sel: [], sort: null }) }, d.sub(r.id)), el('span', { 'aria-hidden': 'true' }, ' / '));
     }
-    document.title = `${d.name(r.id)} – Listening History`;
+    // The tab title stays generic: browsers sync history titles, and names shouldn't leave the device.
+    document.title = `${cap(w[r.page])} – Listening History`;
     // page actions
     let bar = $('page').querySelector('.dactions');
     if (!bar) { bar = el('div', { class: 'dactions' }); $('page').prepend(bar); }
     const on = S.f.sets[r.page]?.has(r.id), off = S.f.not[r.page]?.has(r.id);
-    const fb = el('button', { type: 'button', class: 'btn sm', 'data-fk': 'dpage:filter' }, on ? `Remove ${w[r.page]} filter` : `Filter everything by this ${w[r.page]}`);
+    const fb = el('button', { type: 'button', class: 'btn sm', 'data-fk': 'dpage:filter' }, on ? `Remove ${w[r.page]} filter` : `Filter by this ${w[r.page]}`);
     fb.onclick = () => toggle(r.page, r.id);
     const xb = el('button', { type: 'button', class: 'btn sm quiet', 'data-fk': 'dpage:exclude' }, off ? `Stop hiding this ${w[r.page]}` : `Hide this ${w[r.page]} everywhere`);
     xb.onclick = () => exclude(r.page, r.id);
@@ -430,6 +470,8 @@ function renderNav() {
     a.href = hashFor({ page: p, id: null, sel: [], sort: null });
     if (p === here) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     a.textContent = ['artists', 'albums', 'songs'].includes(p) ? cap(words()[p]) : PAGES[p].title;
+    // Shows have no albums: with only podcasts on, Artists and Albums would both say "Shows".
+    a.parentElement.classList.toggle('hide', p === 'albums' && words().album === words().artist);
   }
   $('brand').href = hashFor({ page: 'overview', id: null, sel: [], sort: null });
 }
@@ -441,20 +483,23 @@ document.addEventListener('click', (e) => {
 });
 
 // Active filters as pills. The time range has its own control.
-function renderChips() {
+function chipList() {
   const v = S.v, f = S.f, chips = [];
-  if (!(f.kinds.size === 1 && f.kinds.has(0))) chips.push([`Type: ${[...f.kinds].sort().map(k => KIND_NAMES[k]).join(', ')}`, () => { f.kinds = new Set([0]); render(); }]);
+  if (!(f.kinds.size === 1 && f.kinds.has(0))) chips.push([`Type: ${[...f.kinds].sort().map(k => KIND_NAMES[k]).join(', ')}`, () => { f.kinds = new Set([0]); }]);
   const nm = (d, k) => (d === 'dow' ? DOW[k] : d === 'hour' ? hourName(k) : v.dims[d].full ? v.dims[d].full(k) : v.dims[d].name(k));
-  for (const [d, set] of Object.entries(f.sets)) for (const k of set) chips.push([`${v.dims[d].label}: ${nm(d, k)}`, () => { set.delete(k); render(); }]);
-  for (const [d, set] of Object.entries(f.not)) for (const k of set) chips.push([`${v.dims[d].label} is not ${nm(d, k)}`, () => { set.delete(k); render(); }, true]);
-  const host = $('chips');
-  host.replaceChildren(...chips.map(([text, off, neg]) => {
-    const b = el('button', { type: 'button', class: `chip${neg ? ' neg' : ''}`, title: `Remove: ${text}`, 'aria-label': `Remove filter ${text}` });
+  for (const [d, set] of Object.entries(f.sets)) for (const k of set) chips.push([`${v.dims[d].label}: ${nm(d, k)}`, () => { set.delete(k); }]);
+  for (const [d, set] of Object.entries(f.not)) for (const k of set) chips.push([`${v.dims[d].label} is not ${nm(d, k)}`, () => { set.delete(k); }, true]);
+  return chips.map(([text, off, neg]) => [text, () => { off(); render(); afterRender(() => say(`Removed ${text}. ${fmtInt(S.idx.length)} streams match.`)); }, neg]);
+}
+function renderChips() {
+  const chips = chipList(), host = $('chips');
+  host.replaceChildren(...chips.map(([text, off, neg], i) => {
+    const b = el('button', { type: 'button', class: `chip${neg ? ' neg' : ''}`, title: `Remove: ${text}`, 'aria-label': `Remove filter ${text}`, 'data-fk': `chip:${i}` });
     b.append(el('span', {}, text), el('span', { class: 'x', 'aria-hidden': 'true' }, '×'));
-    b.onclick = off; return b;
+    b.onclick = () => { pendingOpts.fk = `chip:${i}`; off(); }; return b;
   }));
-  if (chips.length) { const c = el('button', { type: 'button', class: 'link sm' }, 'Clear filters'); c.onclick = () => { const a = S.f.from, b = S.f.to; S.f = emptyFilters(); S.f.from = a; S.f.to = b; render(); }; host.append(c); }
-  host.classList.toggle('empty', !chips.length);
+  if (chips.length) { const c = el('button', { type: 'button', class: 'link sm' }, 'Clear filters'); c.onclick = clearFilters; host.append(c); }
+  else host.append(el('span', { class: 'scope-hint' }, 'No filters. Pick values on the left, or click a row, bar or cell to filter by it.'));
   $('filtersBtn').textContent = chips.length ? `Filters (${chips.length})` : 'Filters';
 }
 
@@ -462,8 +507,14 @@ function renderChips() {
 function renderPanel(o) {
   const sel = S.route.sel || [], p = $('panel');
   document.body.classList.toggle('panel-open', !!sel.length);
+  setInert();
   if (!sel.length) { p.classList.add('hide'); return; }
   p.classList.remove('hide');
+  // ↑/↓ step through the page's list when the panel shows one of its rows; Back appears after drilling in.
+  const row = sel.length === 1 && $('main').querySelector('tbody tr.sel');
+  $('pNav').classList.toggle('hide', !row);
+  if (row) { $('pPrev').disabled = !row.previousElementSibling; $('pNext').disabled = !row.nextElementSibling; if (o.panel) row.scrollIntoView({ block: 'nearest' }); }
+  $('pBack').classList.toggle('hide', sel.length < 2);
   const top = sel[sel.length - 1], w = words();
   const nameOf = (s) => (s.dk === 'year' ? String(s.key) : S.v.dims[s.dk].name(s.key));
   const cr = $('pCrumbs'); cr.replaceChildren();
@@ -474,12 +525,12 @@ function renderPanel(o) {
   });
   $('pTitle').textContent = nameOf(top);
   const d = top.dk !== 'year' ? S.v.dims[top.dk] : null;
-  $('pSub').textContent = top.dk === 'year' ? 'The whole year, with your other filters.' : `${cap(w[top.dk])}${d.sub ? ` by ${d.sub(top.key)}` : ''}, ${rangeName(...fromTo()).replace(/^All time$/, 'all time')}.`;
+  $('pSub').textContent = top.dk === 'year' ? 'The whole year, with your other filters' : `${cap(w[top.dk])}${d.sub ? ` by ${d.sub(top.key)}` : ''}, ${rangeName(...fromTo()).replace(/^All time$/, 'all time')}`;
   const acts = $('pActions'); acts.replaceChildren();
   if (top.dk !== 'year') {
     const on = S.f.sets[top.dk]?.has(top.key);
     const pg = el('a', { class: 'btn sm primary', href: hashFor({ page: top.dk, id: top.key, sel: [], sort: null }), 'data-fk': 'panel:page' }, `Open ${w[top.dk]} page`);
-    const fb = el('button', { type: 'button', class: 'btn sm', 'data-fk': 'panel:filter' }, on ? 'Remove filter' : `Filter by ${w[top.dk]}`);
+    const fb = el('button', { type: 'button', class: 'btn sm', 'data-fk': 'panel:filter' }, on ? `Remove ${w[top.dk]} filter` : `Filter by this ${w[top.dk]}`);
     fb.onclick = () => toggle(top.dk, top.key);
     acts.append(pg, fb);
   }
@@ -514,7 +565,12 @@ function qHighlight(i) {
   opts.forEach((x, k) => x.setAttribute('aria-selected', String(k === qActive)));
   $('q').setAttribute('aria-activedescendant', opts[qActive].id); opts[qActive].scrollIntoView({ block: 'nearest' });
 }
-function qPick(h) { $('q').value = ''; qOpen(false); S.f.kinds.add(h.kind); panelReturn = 'q'; open(h.dk, h.k); }
+function qPick(h) {
+  $('q').value = ''; qOpen(false); panelReturn = 'q';
+  const added = !S.f.kinds.has(h.kind); S.f.kinds.add(h.kind);
+  open(h.dk, h.k);
+  if (added) afterRender(() => say(`${KIND_NAMES[h.kind]} added to the Type filter, so ${$('pTitle').textContent} can show.`));
+}
 $('q').addEventListener('input', () => {
   const q = $('q').value.trim().toLowerCase(), box = $('qres');
   if (q.length < 2 || !S.v) { qOpen(false); $('qcount').textContent = ''; return; }
@@ -549,12 +605,26 @@ $('q').closest('.search').addEventListener('focusout', (e) => { if (!e.currentTa
 document.addEventListener('click', (e) => { if (!e.target.closest('.search')) qOpen(false); });
 
 // ---------- facets sheet (narrow screens) ----------
+// Below 1100px the facets are a sheet over the page: modal while open, so Tab stays inside it.
+function setSheet(on) {
+  document.body.classList.toggle('facets-open', on); $('filtersBtn').setAttribute('aria-expanded', String(on));
+  const f = $('facets');
+  if (on) { f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true'); } else { f.removeAttribute('role'); f.removeAttribute('aria-modal'); }
+  setInert();
+}
+// What can't be reached while something covers it: the page behind the facet sheet, or behind a full-width panel.
+const narrowPanel = matchMedia('(max-width: 900px)');
+function setInert() {
+  const sheet = document.body.classList.contains('facets-open'), cover = !!S.route.sel?.length && narrowPanel.matches && !sheet;
+  $('main').inert = sheet || cover; $('side').inert = sheet || cover; $('top').inert = sheet || cover; $('facets').inert = cover; $('panel').inert = sheet;
+}
+narrowPanel.addEventListener('change', setInert);
 $('filtersBtn').onclick = () => {
   const on = !document.body.classList.contains('facets-open');
-  document.body.classList.toggle('facets-open', on); $('filtersBtn').setAttribute('aria-expanded', String(on));
+  setSheet(on);
   if (on) $('facetList').querySelector('button')?.focus();
 };
-$('facetsDone').onclick = () => { document.body.classList.remove('facets-open'); $('filtersBtn').setAttribute('aria-expanded', 'false'); $('filtersBtn').focus(); };
+$('facetsDone').onclick = () => { setSheet(false); $('filtersBtn').focus(); };
 
 // ---------- keyboard ----------
 document.addEventListener('keydown', (e) => {
@@ -574,7 +644,10 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === ']') { e.preventDefault(); step(1); }
 });
 
-let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.v) { current?.resize?.(); resizeAll(); } }, 150); });
+// Charts follow their space: the window, the panel opening or closing, the facets sheet.
+let rt; const relayout = () => { clearTimeout(rt); rt = setTimeout(() => { if (S.v && !S.pending) { current?.resize?.(); resizeAll(); } }, 80); };
+addEventListener('resize', relayout);
+{ const ro = new ResizeObserver(relayout); ro.observe($('main')); ro.observe($('panel')); }
 addEventListener('scroll', () => { tip(null, null); $('top').classList.toggle('scrolled', scrollY > 4); }, { passive: true });
 addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse' && !e.target.closest?.('#spectrogram')) tip(null, null); }, { passive: true });
 new ResizeObserver(([e]) => document.documentElement.style.setProperty('--toph', `${Math.ceil(e.target.getBoundingClientRect().height)}px`)).observe($('top'));
@@ -591,7 +664,7 @@ new ResizeObserver(([e]) => document.documentElement.style.setProperty('--toph',
 })();
 // Test hook (only with ?test): access to state for the test suite.
 if (TEST) window.__LHE = {
-  S, render: renderNow, schedule: render, setRange, toggle, go, open,
+  S, render: renderNow, schedule: render, setRange, toggle, go, open, charts: chartCount, days: daysFrom, hasPlays, stepPlan,
   option: (id) => echarts.getInstanceByDom(document.getElementById(id))?.getOption(),
   stats() {
     const v = S.v, idx = S.idx, s = summary(v, idx, S.thr), ad = v.dims.artist;

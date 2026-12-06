@@ -1,11 +1,10 @@
 // Wrapped against your history: paste a "Your Top Songs" playlist and compare it with your own plays (see wrapped.js).
-import { S, act, $, isPlays } from './core.js';
+import { S, act, $, isPlays, cssVar } from './core.js';
 import { el, fmtInt, barList, tapGate } from './charts.js';
 import { civil, daysFrom, parseIso } from './data.js';
 import { parseList, matchList, rankings, compare, cutoffLabel } from './wrapped.js';
 import { chart, tipHtml, esc } from './viz.js';
 import { tableView } from './overview.js';
-const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
 export const wrappedPage = {
   mount(root) {
@@ -40,10 +39,11 @@ export function wrappedControls() {
   if (!S.w) S.w = { year: years.find(y => y < v.y1 || civil(v.maxDay).m === 12) ?? years[0], list: null };
   sel.replaceChildren(...years.map(y => el('option', { value: y }, String(y))));
   sel.value = String(S.w.year);
-  const setEnd = () => { $('wEnd').value = `${S.w.year}-11-15`; $('wEnd').min = `${S.w.year}-10-01`; $('wEnd').max = `${S.w.year}-12-31`; };
-  setEnd();
+  // The end date is kept for the session, so coming back to this page doesn't reset it.
+  const setEnd = (keep) => { $('wEnd').value = keep && S.w.end ? S.w.end : `${S.w.year}-11-15`; $('wEnd').min = `${S.w.year}-10-01`; $('wEnd').max = `${S.w.year}-12-31`; S.w.end = $('wEnd').value; };
+  setEnd(true);
   sel.onchange = () => { S.w.year = +sel.value; setEnd(); renderWrapped(); };
-  $('wEnd').onchange = () => { if (!parseIso($('wEnd').value)) setEnd(); renderWrapped(); };
+  $('wEnd').onchange = () => { if (!parseIso($('wEnd').value)) setEnd(); S.w.end = $('wEnd').value; renderWrapped(); };
   $('wGo').onclick = () => {
     const list = parseList($('wPaste').value);
     S.w.list = list.length ? list : null; S.w.text = $('wPaste').value;
@@ -106,12 +106,12 @@ function renderWrapped() {
   barList($('l-wmissing'), {
     items: c.missing.slice(0, 8).map(s => ({ key: s, name: sd.name(s), sub: `${art(s)} · your #${R.wRank.get(s)}`, value: R.wPl[s], valueText: pl(R.wPl[s], 'play', 'plays'), ms: R.wMs[s], plays: R.wPl[s], active: !!set && set.has(s) })),
     onPick: (k) => act.open('song', k), empty: 'Every song you played most is on this list.',
-    tipLines: (it) => [[`${it.name}`], [it.valueText, `from Jan 1 to ${cutoffLabel(end)}`], ['Click to filter by this song']],
+    tipLines: (it) => [[`${it.name}`], [it.valueText, `from Jan 1 to ${cutoffLabel(end)}`], ['Click to open this song']],
   });
   barList($('l-whigher'), {
     items: c.higher.slice(0, 5).map(x => ({ key: x.song, name: sd.name(x.song), sub: `${art(x.song)} · Wrapped #${x.rank}, your ${x.yours ? `#${x.yours}` : 'plays: none'}`, value: R.wPl[x.song] || 0, valueText: pl(R.wPl[x.song] || 0, 'play', 'plays'), ms: R.wMs[x.song], plays: R.wPl[x.song], active: !!set && set.has(x.song) })),
     onPick: (k) => act.open('song', k), empty: 'No song is more than 4 places higher in Wrapped than in your plays.',
-    tipLines: (it) => [[`${it.name}`], [it.valueText, `from Jan 1 to ${cutoffLabel(end)}`], ['Click to filter by this song']],
+    tipLines: (it) => [[`${it.name}`], [it.valueText, `from Jan 1 to ${cutoffLabel(end)}`], ['Click to open this song']],
   });
 }
 

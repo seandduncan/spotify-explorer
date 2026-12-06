@@ -153,16 +153,20 @@ export function renderTaste() {
   const u = unitFor(maxStack), few = n < 3;
   const norm = (arr) => [...arr].map((x, k) => (!total[k] ? null : share ? (x / total[k]) * 100 : x / u.div));
   const pal = palette(), other = cssVar('--other'), page = cssVar('--surface');
-  // Artists outside the all-time top eight have no colour of their own: they are drawn in grey shades, with labels.
-  const greys = [cssVar('--other'), cssVar('--other-2')];
-  let gi = 0;
-  const ss = top.map((k, i) => ({ name: ad.name(k), key: k, slot: slotOf(k), color: slotOf(k) ? pal[slotOf(k) - 1] : greys[gi++ % 2], data: norm(ser[i]) }));
+  // Artists outside the all-time top eight have no colour of their own: rather than several greys nobody can tell
+  // apart, they are folded into one "Other top artists" band (named in its tooltip).
+  const ss = [], greyIdx = [];
+  top.forEach((k, i) => { if (slotOf(k)) ss.push({ name: ad.name(k), key: k, slot: slotOf(k), color: pal[slotOf(k) - 1], data: norm(ser[i]) }); else greyIdx.push(i); });
+  if (greyIdx.length) {
+    const sum = new Float64Array(n); for (const i of greyIdx) for (let k = 0; k < n; k++) sum[k] += ser[i][k];
+    ss.push({ name: greyIdx.length === 1 ? ad.name(top[greyIdx[0]]) : `Other top ${w.artists} (${greyIdx.map(i => ad.name(top[i])).join(', ')})`, key: greyIdx.length === 1 ? top[greyIdx[0]] : null, slot: 0, color: cssVar('--other-2'), data: norm(sum) });
+  }
   const fmtY = share ? (x) => (x > 0 && x < 1 ? '<1%' : `${Math.round(x)}%`) : u.fmt;
   const fmtTip = share ? fmtY : (x) => valText(x * u.div, x);
   const host = document.getElementById('taste');
   const narrow = host.clientWidth < 600;
   host.style.height = narrow ? `${300 + 22 * Math.ceil((ss.length + (share ? 1 : 0)) / 2)}px` : '';
-  document.getElementById('tasteHint').textContent = `Your eight most-listened ${w.artists} in this selection, stacked over time. Each keeps the same colour on every page; those without one are grey. ${matchMedia('(pointer: coarse)').matches ? 'Tap a band to read it, tap again' : 'Click a band'} to open that ${w.artist}.`;
+  document.getElementById('tasteHint').textContent = `Your eight most-listened ${w.artists} in this selection, stacked over time. Each keeps the same colour on every page; the rest of the top eight share one grey band. ${matchMedia('(pointer: coarse)').matches ? 'Tap a band to read it, tap again' : 'Click a band'} to open that ${w.artist}.`;
   host.setAttribute('role', 'img');
   host.setAttribute('aria-label', top.length ? `Stacked chart of your top ${ss.length} ${w.artists} over time, led by ${ss.slice(0, 3).map(x => x.name).join(', ')}. The table below has the numbers.` : 'No listening in this selection.');
   chart(host, {
@@ -186,11 +190,10 @@ export function renderTaste() {
     ...(share ? [few
       ? { name: 'Everyone else', type: 'bar', stack: 'all', data: norm(rest), barMaxWidth: 64, itemStyle: { color: other }, silent: true }
       : { name: 'Everyone else', type: 'line', stack: 'all', symbol: 'none', data: norm(rest), lineStyle: { width: 1, color: page }, areaStyle: { color: other, opacity: 0.5 }, itemStyle: { color: other }, silent: true }] : [])],
-  }, { click: (p) => { const s = ss[p.seriesIndex]; if (s) tapGate(`taste:${s.key}`, p, () => act.open('artist', s.key)); } });
+  }, { click: (p) => { const s = ss[p.seriesIndex]; if (s && s.key != null) tapGate(`taste:${s.key}`, p, () => act.open('artist', s.key)); } });
   act.setTable('taste', () => ({
     columns: [g === 'day' ? 'Day' : g === 'week' ? 'Week' : 'Month', ...ss.map(s => s.name), 'Everyone else'],
     rows: list.map((x, k) => [{ text: x.label, onClick: () => act.setRange(Math.max(x.a, v.minDay), Math.min(x.b, v.maxDay)), title: 'Zoom to this period' },
       ...ss.map(s => fmtTip(s.data[k] ?? 0)), share ? fmtY(total[k] ? (rest[k] / total[k]) * 100 : 0) : fmtTip(rest[k] / u.div)]),
   }));
 }
-export { daysFrom, civil };
