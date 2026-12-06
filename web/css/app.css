@@ -467,3 +467,33 @@ details.tbl .tbl-body { max-height: 360px; overflow: auto; margin-top: 4px; }
 .topt:disabled { color: var(--ink-3); cursor: default; border-style: dashed; }
 .empty-state h2 { font: 600 15px/1.3 var(--font-ui); margin: 0 0 4px; }
 .empty-state .pactions { margin-top: 12px; }
+
+/* ---------- Insights page (insights.js) ----------
+   Query-value tiles (DRUIDS CalloutValue / Query Value: label, big number, a neutral change pill, a background bar graph
+   of the same number over the period), section sub-heads, session numbers. Change pills are neutral: more listening is
+   neither good nor bad, so the arrow and sign carry direction, not colour. */
+.qv-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; margin: 0; }
+.qv { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px 36px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.qv dt { color: var(--ink-2); font-size: 13px; }
+.qv dd { margin: 0; }
+.qv-v { font: 600 28px/1.15 var(--font-num); font-variant-numeric: proportional-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qv-v small { font: 400 13px var(--font-ui); color: var(--ink-2); }
+.qv-d { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--ink-2); min-height: 20px; }
+.qv .pill { display: inline-flex; align-items: center; border-radius: 4px; padding: 0 6px; min-height: 20px; font: 600 12px/1 var(--font-num); font-variant-numeric: tabular-nums; background: var(--surface-2); color: var(--ink); }
+.qv .pill.flat { color: var(--ink-2); font-weight: 400; }
+.qv-go { align-self: flex-start; padding: 0; min-height: 24px; color: var(--ink-2); text-align: left; position: relative; z-index: 1; }
+.qv-spark { position: absolute; left: 16px; right: 16px; bottom: 8px; width: calc(100% - 32px); height: 20px; }
+.qv-spark rect { fill: var(--tl-total); }
+.in-sub { font: 600 13px/1.3 var(--font-ui); color: var(--ink-2); margin: 16px 0 8px; }
+.cols2 > div > .in-sub:first-child { margin-top: 8px; }
+.in-nums { margin: 8px 0 8px; }
+@media (max-width: 600px) {
+  .qv-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .qv { padding: 10px 12px 32px; }
+  .qv-v { font-size: 23px; }
+  .qv-spark { left: 12px; right: 12px; width: calc(100% - 24px); }
+}
+@media (pointer: coarse) { :root .qv-go { min-height: 44px; } }
+/* Insights tables drop secondary columns when their own box is narrow (two tables side by side, or a phone). */
+@container (max-width: 420px) { .grid .in-opt { display: none; } .grid col.w-bar.in-bar { width: 96px; } }
+/* ---------- end Insights ---------- */
