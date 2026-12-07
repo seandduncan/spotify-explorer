@@ -576,7 +576,7 @@ details.tbl .tbl-body { max-height: 360px; overflow: auto; margin-top: 4px; }
    Group by · Show · Over. Segments wrap as whole units on narrow screens. Below it, the result card: a sentence title,
    the chart chooser as a segmented control, a plain-language note, the chart, and its table. */
 body[data-page="query"] #metric { display: none; } /* the query picks its own measure */
-.qb { padding: 12px 16px; display: grid; gap: 8px; }
+.qb { padding: 12px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .qrow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
 .qseg { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 40px; padding: 4px 10px; background: var(--surface-2); border-radius: 6px; min-width: 0; max-width: 100%; }
 .qlab { font-size: 12px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
@@ -585,7 +585,7 @@ body[data-page="query"] #metric { display: none; } /* the query picks its own me
 #qM { font-weight: 600; }
 .qtokens { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; flex: 1 1 auto; }
 .qtok { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 4px 0 8px; border-radius: 4px; border: 1px solid transparent; background: var(--accent-wash); color: var(--ink); font-size: 12px; cursor: pointer; max-width: 100%; min-width: 0; }
-.qtok .qtt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qtok .qtt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qtok .x { font-size: 15px; line-height: 1; color: var(--ink-2); padding: 0 2px; }
 .qtok.neg { background: var(--surface); border-color: var(--line); }
 .qtok:hover { border-color: var(--accent); }

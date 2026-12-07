@@ -25,7 +25,7 @@ Spotify → Account → Privacy settings → Download your data → **Extended s
 
 ### Checking the numbers
 
-`npm test` runs the `math` suite, which recomputes every breakdown (artist, album, song, year, month, week, day, weekday, hour, unique counts, skips, sessions) from a synthetic export with an independent counter (`tools/vt/reference.mjs`) and checks the app agrees exactly, plus the formatters at their rounding edges. To check a real export on your own machine, `tools/verify/` has a separate pandas reference: unzip the export, run `ref.py` on it, `app_dump.mjs` on the zip, and `compare.py` on the two outputs. Nothing leaves your machine, and the outputs are git-ignored JSON.
+`npm test` runs the `math` suite, which recomputes every breakdown (artist, album, song, year, month, week, day, weekday, hour, unique counts, skips, sessions) from a synthetic export with an independent counter (`tools/vt/reference.mjs`) and checks the app agrees exactly, plus the formatters at their rounding edges. The `invariants` suite checks that every slice adds up to its total under random filters; `node tools/vt/run.mjs --suites invariants --export my_spotify_data.zip` runs it on your own export, locally. To check a real export on your own machine, `tools/verify/` has a separate pandas reference: unzip the export, run `ref.py` on it, `app_dump.mjs` on the zip, and `compare.py` on the two outputs. Nothing leaves your machine, and the outputs are git-ignored JSON.
 
 ## Run locally
 

@@ -77,7 +77,8 @@ for (let i = 0; i < 150; i++) { const r = { ...rows[Math.floor(rnd() * rows.leng
 // - one track id carrying two album names (an album re-released as a deluxe edition): each row keeps its own names;
 // - plays a few minutes either side of midnight UTC on New Year's Eve, which are on Dec 31 in New York;
 // - the export's own "skipped" flag on a stream that ended with stop (skips here count the next button only);
-// - two streams of one track that ended in the same second, read with the shorter (later-starting) one first.
+// - two streams of one track that ended in the same second, read with the shorter (later-starting) one first;
+// - a track id that also appears once under a second title.
 {
   const mk = (ts, ms, extra) => { const r = blank(); Object.assign(r, { ts, ms_played: ms, platform: 'ios', master_metadata_track_name: 'Edge Song', master_metadata_album_artist_name: 'Edge Case Band', master_metadata_album_album_name: 'First Pressing', spotify_track_uri: 'spotify:track:fxedge1', reason_start: 'clickrow', reason_end: 'trackdone' }, extra); return r; };
   rows.push(mk('2024-05-01T12:00:00Z', 0, { master_metadata_album_artist_name: 'Never Heard Band', spotify_track_uri: 'spotify:track:fxnever', reason_end: 'fwdbtn', skipped: true }));
@@ -90,6 +91,8 @@ for (let i = 0; i < 150; i++) { const r = { ...rows[Math.floor(rnd() * rows.leng
   rows.push(mk('2025-01-01T05:10:00Z', 100000));
   rows.push(mk('2024-09-09T02:40:00Z', 60000));
   rows.push(mk('2024-09-09T02:40:00Z', 3000000));
+  // the same track id read once under another title: a pasted link still means the song it was mostly streamed as
+  rows.push(mk('2025-07-01T12:00:00Z', 90000, { master_metadata_track_name: 'Edge Song - Single Version', master_metadata_album_album_name: 'Edge Single' }));
   rows.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
 }
 

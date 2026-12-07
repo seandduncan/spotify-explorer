@@ -18,7 +18,7 @@ const WEB = join(ROOT, 'web'), OUT = join(ROOT, 'out', 'vt'), SHOTS = join(OUT, 
 mkdirSync(SHOTS, { recursive: true });
 const argv = process.argv.slice(2);
 const opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
-const SUITES = opt('--suites', 'errors,data,math,flows,layout,a11y,perf,colour,query').split(',');
+const SUITES = opt('--suites', 'errors,data,math,invariants,flows,layout,a11y,perf,colour,query').split(',');
 const CHROME = opt('--chrome', process.env.CHROME || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync));
 
 // ---------- fixtures ----------
@@ -462,11 +462,15 @@ async function wrappedChecks(p) {
     const tie = W.compare(list([1, 2, 3, 4, 5]), R({ 1: 50, 2: 30, 3: 30, 4: 20, 5: 10 }));
     // the median of an even count of gaps (0, 0, 1, 3) is the mean of the middle two, 0.5
     const gap = W.compare(list([1, 2, 3, 4]), R({ 1: 50, 2: 40, 4: 30, 3: 20, 6: 25, 7: 24 }));
-    return { dup: [dup.found, dup.dupes, dup.inTop], rev: rev.rho, none: none.rho, tie: +tie.rho.toFixed(4), gap: gap.medianGap };
+    // a link whose id was streamed under two titles means the one it was streamed as most
+    const ds = window.__LHE.S.ds, link = W.matchList(ds, W.parseList('https://open.spotify.com/track/fxedge1'))[0];
+    const linked = link.song >= 0 ? ds.dims.songs[link.song] : null;
+    return { linked, dup: [dup.found, dup.dupes, dup.inTop], rev: rev.rho, none: none.rho, tie: +tie.rho.toFixed(4), gap: gap.medianGap };
   });
   check('math.wrapped.duplicates-count-once', JSON.stringify(r.dup) === '[4,1,4]', JSON.stringify(r.dup));
   check('math.wrapped.spearman', Math.abs(r.rev + 1) < 1e-9 && r.none === null && r.tie === 0.9747, JSON.stringify(r));
   check('math.wrapped.median-gap', r.gap === 0.5, JSON.stringify(r.gap));
+  check('math.wrapped.link-means-main-title', r.linked === 'Edge Song', JSON.stringify(r.linked));
 }
 // Period comparisons: the second year of a history compares with the part of the first that it covers.
 async function comparisonChecks(p) {
@@ -479,6 +483,109 @@ async function comparisonChecks(p) {
   });
   check('math.compare.prev-period-clipped', !!r.pr && r.pr[0] === r.min && r.pr[1] === `${r.y - 1}-12-31`, JSON.stringify(r));
   await p.evaluate(() => window.__LHE.setRange(null, null)); await settle(p);
+}
+
+
+// ---------- suite: invariants (any export: slices add up to totals, under many random filter combinations) ----------
+// node tools/vt/run.mjs --suites invariants [--export my_spotify_data.zip] runs these on a real export on your own
+// machine (nothing leaves it; only pass/fail lines and counts are printed).
+async function invariantsSuite() {
+  const file = opt('--export', FIX), p = await page({ storage: { tz: 'America/New_York', thr: '30000' } });
+  await load(p, file);
+  const N = +opt('--states', 40);
+  const res = await p.evaluate(async (N) => {
+    const L = window.__LHE, S = L.S, v = S.v, data = await import('/js/data.js'), core = await import('/js/core.js'), det = await import('/js/detail.js');
+    let seed = 7; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+    const DIMS = ['artist', 'album', 'song', 'year', 'month', 'dow', 'hour', 'ym', 'platform', 'device', 'country', 'rstart', 'rend', 'shuffle', 'skipped'];
+    const fails = {}; const fail = (k, msg) => { (fails[k] ||= []).push(msg); };
+    let checks = 0;
+    const someKey = (d) => { const col = v.dims[d].col; return col[Math.floor(rnd() * v.n)]; }; // weighted by streams, so filters keep rows
+    for (let t = 0; t < N; t++) {
+      const f = data.emptyFilters();
+      f.kinds = new Set(rnd() < 0.7 ? [0] : rnd() < 0.5 ? [0, 1, 2] : [1]);
+      if (rnd() < 0.6) { const a = v.minDay + Math.floor(rnd() * (v.maxDay - v.minDay)), b = Math.min(v.maxDay, a + Math.floor(rnd() * 800)); f.from = a; f.to = b; }
+      for (let c = Math.floor(rnd() * 3); c > 0; c--) {
+        const d = DIMS[Math.floor(rnd() * DIMS.length)], keys = new Set(); for (let m = 1 + Math.floor(rnd() * 3); m > 0; m--) keys.add(someKey(d));
+        if (rnd() < 0.7) f.sets[d] = keys; else f.not[d] = keys;
+      }
+      const idx = data.mask(v, f), thr = S.thr, s = data.summary(v, idx, thr);
+      // 1. mask keeps exactly the rows that pass every rule, checked row by row
+      let brute = 0;
+      for (let i = 0; i < v.n; i++) {
+        if (!f.kinds.has(v.dims.kind.col[i])) continue;
+        if (f.from != null && v.day[i] < f.from) continue; if (f.to != null && v.day[i] > f.to) continue;
+        let ok = true; for (const [d, set] of Object.entries(f.sets)) if (set.size && !set.has(v.dims[d].col[i])) ok = false;
+        for (const [d, set] of Object.entries(f.not)) if (set.size && set.has(v.dims[d].col[i])) ok = false;
+        if (ok) brute++;
+      }
+      checks++; if (brute !== idx.length) fail('mask', `state ${t}: mask ${idx.length}, row by row ${brute}`);
+      // 2. every dimension's slices add up to the totals
+      for (const d of [...DIMS, 'kind']) {
+        const g = data.groupBy(v, idx, v.dims[d].col, v.dims[d].size, thr); let ms = 0, pl = 0, n = 0;
+        for (let k = 0; k < g.ms.length; k++) { ms += g.ms[k]; pl += g.plays[k]; n += g.any[k]; }
+        checks++; if (ms !== s.ms || pl !== s.plays || n !== s.rows) fail('slices-sum', `state ${t} ${d}: ${ms}/${pl}/${n} vs ${s.ms}/${s.plays}/${s.rows}`);
+      }
+      // 3. time buckets (day, week, month, year) over the range add up to the totals
+      S.f = f; S.idx = idx; S.span = core.span();
+      for (const gname of ['day', 'week', 'month', 'year']) {
+        if (gname === 'day' && S.span[1] - S.span[0] > 4000) continue;
+        const bk = core.buckets(S.span[0], S.span[1], gname), sr = core.series(idx, bk); let ms = 0, pl = 0;
+        for (let k = 0; k < sr.ms.length; k++) { ms += sr.ms[k]; pl += sr.pl[k]; }
+        checks++; if (ms !== s.ms || pl !== s.plays) fail('buckets-sum', `state ${t} ${gname}: ${ms}/${pl} vs ${s.ms}/${s.plays}`);
+        // buckets tile the range: each starts the day after the last ends
+        for (let k = 1; k < bk.list.length; k++) if (bk.list[k].a !== bk.list[k - 1].b + 1) { fail('buckets-tile', `state ${t} ${gname} bucket ${k}`); break; }
+      }
+      // 4. an entity's own rows (what its panel and page show) equal its row in the table
+      if (idx.length) for (const d of ['artist', 'album', 'song']) {
+        const g = data.groupBy(v, idx, v.dims[d].col, v.dims[d].size, thr), k = v.dims[d].col[idx[Math.floor(rnd() * idx.length)]];
+        const own = data.summary(v, det.rowsOf(d, k, idx), thr);
+        checks++; if (own.ms !== g.ms[k] || own.plays !== g.plays[k] || own.rows !== g.any[k]) fail('panel-equals-row', `state ${t} ${d} ${k}`);
+      }
+      // 5. unique counts: artists/albums/songs equal the number of non-empty slices
+      for (const [d, key] of [['artist', 'artists'], ['album', 'albums'], ['song', 'songs']]) {
+        const g = data.groupBy(v, idx, v.dims[d].col, v.dims[d].size, thr); let n = 0; for (const x of g.any) if (x) n++;
+        checks++; if (n !== s[key]) fail('unique-counts', `state ${t} ${d}: ${n} vs ${s[key]}`);
+      }
+      // 6. days with listening equals the days with any stream; plays days are a subset
+      { const days = new Set(), pd = new Set(); for (const i of idx) { days.add(v.day[i]); if (v.ms[i] >= thr) pd.add(v.day[i]); } checks++; if (days.size !== s.days || pd.size !== s.playDays || s.playDays > s.days) fail('days', `state ${t}`); }
+    }
+    return { checks, fails };
+  }, N);
+  check('invariants.checked', res.checks > N * 20, `${res.checks} checks over ${N} random filter states`);
+  for (const k of ['mask', 'slices-sum', 'buckets-sum', 'buckets-tile', 'panel-equals-row', 'unique-counts', 'days']) check(`invariants.${k}`, !res.fails[k], (res.fails[k] || []).slice(0, 2).join('; '));
+  // Query page: series plus Everything else add up to the whole selection, for every additive measure and grouping
+  const q = await p.evaluate(async () => {
+    const L = window.__LHE, S = L.S, data = await import('/js/data.js'), qm = await import('/js/query.js'), out = [];
+    S.f = data.emptyFilters(); L.setRange(null, null); L.go('query');
+    for (const m of ['ms', 'plays', 'skips']) for (const g of ['artist', 'album', 'song', 'platform', 'hour', 'year', 'rend']) for (const t of ['month', 'year']) {
+      S.q = { m, g, n: 5, k: null, o: 'show', t, v: 'bars' }; L.render();
+      const last = qm.queryPage.last, idx = S.idx; let want = 0;
+      for (const i of idx) want += m === 'ms' ? S.v.ms[i] : m === 'plays' ? (S.v.ms[i] >= S.thr ? 1 : 0) : S.v.skip[i];
+      const got = last.series.reduce((a, x) => a + x.total, 0);
+      if (Math.abs(got - want) > 1e-6 * Math.max(1, want)) out.push(`${m} by ${g} per ${t}: series add to ${got}, selection ${want}`);
+    }
+    // distinct measures: a value's distinct count in a bucket never exceeds the bucket's whole distinct count
+    S.q = { m: 'artists', g: 'artist', n: 5, k: null, o: false, t: 'year', v: 'bars' }; L.render();
+    for (const x of qm.queryPage.last.series) if (x.total > (S.v.y1 - S.v.y0 + 1)) out.push(`one artist counted ${x.total} times over the years`);
+    return out;
+  });
+  check('invariants.query-adds-up', q.length === 0, q.slice(0, 2).join('; '));
+  // URL round trip: a filtered state written to the link and read back gives the same selection and numbers
+  const u = await p.evaluate(async () => {
+    const L = window.__LHE, S = L.S, data = await import('/js/data.js');
+    L.go('artists'); const v = S.v, a = v.dims.artist.col[Math.floor(v.n / 3)];
+    S.f = data.emptyFilters(); S.f.sets.artist = new Set([a]); S.f.not.hour = new Set([3]); S.f.kinds = new Set([0, 1]);
+    L.setRange(L.days(2024, 2, 1), L.days(2024, 11, 30)); L.render();
+    const before = { h: location.hash, s: data.summary(v, S.idx, S.thr) };
+    return before;
+  });
+  await p.evaluate(() => { const L = window.__LHE; L.S.f = { from: null, to: null, kinds: new Set([0]), sets: {}, not: {} }; L.setRange(null, null); L.render(); });
+  await settle(p);
+  await p.evaluate((h) => { location.hash = h; }, u.h); await settle(p); await p.waitForTimeout(200); await settle(p);
+  const after = await p.evaluate(async () => { const data = await import('/js/data.js'), S = window.__LHE.S; return { h: location.hash, s: data.summary(S.v, S.idx, S.thr) }; });
+  check('invariants.url-round-trip', JSON.stringify(after.s) === JSON.stringify(u.s) && u.s.rows >= 0, `${u.h} -> ${after.h}; rows ${u.s.rows} vs ${after.s.rows}`);
+  check('invariants.no-errors', p.errors.length === 0, p.errors.slice(0, 2).join(' | '));
+  await p.ctx.close();
 }
 
 // ---------- suite: flows ----------
@@ -1285,7 +1392,7 @@ async function querySuite() {
     await n.click('#qAdd'); await settle(n);
     res.panel = await n.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
     const r = await n.evaluate(MEASURE, { touch: true, w });
-    check(`query.no-sideways-scroll.${w}`, Object.values(res).every(x => x <= 0) && r.overflow <= 0, JSON.stringify(res));
+    check(`query.no-sideways-scroll.${w}`, Object.values(res).every(x => x <= 0) && r.overflow <= 0, JSON.stringify({ ...res, overflow: r.overflow }));
     check(`query.targets.${w}`, r.small.length === 0 ? true : r.small.every(s => /x(4[0-3])$/.test(s)) ? 'warn' : false, r.small.slice(0, 4).join('; '));
     check(`query.text-12px.${w}`, r.tiny.length === 0, r.tiny.slice(0, 3).join('; '));
     check(`query.layout-errors.${w}`, n.errors.length === 0, n.errors.slice(0, 2).join(' | '));
@@ -1443,7 +1550,7 @@ async function querySuite() {
   }
 }
 
-const SUITE_FNS = { errors: async () => { await errorsSuite(); await storageBlocked(); }, data: dataSuite, math: mathSuite, flows: flowsSuite, layout: async () => { await layoutSuite(); await reachSuite(); }, a11y: a11ySuite, perf: perfSuite, colour: async () => { await colourSuite(); await colourPickSuite(); }, query: querySuite };
+const SUITE_FNS = { errors: async () => { await errorsSuite(); await storageBlocked(); }, data: dataSuite, math: mathSuite, invariants: invariantsSuite, flows: flowsSuite, layout: async () => { await layoutSuite(); await reachSuite(); }, a11y: a11ySuite, perf: perfSuite, colour: async () => { await colourSuite(); await colourPickSuite(); }, query: querySuite };
 for (const s of SUITES) { try { await SUITE_FNS[s](); } catch (e) { check(`${s}.crashed`, false, e.message.split('\n')[0]); } }
 await browser.close(); server.close();
 

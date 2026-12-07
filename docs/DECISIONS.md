@@ -149,10 +149,18 @@ Every number was recomputed from Sean's raw export with an independent pandas re
 - **0 ms rows are dropped at import.** 2,996 rows in Sean's export played for 0 ms. They had added no time, but counted as streams and skips, made 53 artists and 388 songs appear that were never heard, and added 2 listening days.
 - **Each row keeps its own names.** 104 track ids carry two sets of names (mostly deluxe re-releases, a few renamed artists). Before, every play of the id went to whichever names were read first, so for example an album could show half its real plays.
 - **Skipped = ended with the next button.** The export's `skipped` flag only exists from 2022 and also marks stops and back-button presses; including it tripled the skip count (63,785 against 21,232) and made skipping jump in 2022.
-- **Sessions follow start order.** Taking streams in end order made the count depend on file order when two streams ended in the same second (3 sessions out of 11,270).
+- **Sessions follow start order.** Taking streams in end order made the count depend on file order when two streams ended in the same second (11,270 sessions before, 11,262 after).
 - **Ties rank the same everywhere** (measure, then time, then first seen). Pages used to disagree on who was #1 in Plays mode.
 - **Rounding happens before the unit is picked**, so 59.6 s reads "1 min", not "60 s", and a share reads "100%" only when it is everything (">99%" otherwise).
 - **Previous periods cut short by the start of the history are compared per day** if they cover 30 days, so the second year of a history gets a change column on every page, as on Years. "New artists" isn't compared against the first 30 days of a history, where everything is new.
 - **Medians are true medians**; "typical day" on Overview is now called an average, which is what it is.
 - **Wrapped comparison**: a song listed twice counts once; the agreement score is Spearman's over songs with plays in the window, with tied play counts averaged (songs with no plays used to be given an invented order that looked like agreement).
 - **Known and left as is**: weekly/monthly bars at the ends of a range hold only part of their days (the Insights tile sparklines are scaled for this; timelines aren't); a session that crosses midnight at the end of a picked range is cut there; an album is album name + artist, so a compilation splits by artist.
+
+### Second validation round (December 2026)
+
+- A second counter was written blind from a written spec (stdlib Python, no access to the app or the first counter). All three (blind, pandas, app) agree exactly in four time zones and four play lengths, and on every hour of every DST changeover day and New Year's Eve/Day in New York.
+- About 4,900 numbers as rendered on every page were read from a real browser and checked against the blind counter. One bug: a pasted Wrapped track link whose id also appears under a second title (e.g. a "- Single Version" read once) matched whichever title was read last. A link now means the song its id was streamed as most often.
+- A new `invariants` suite checks, over random filter combinations, that the filter keeps exactly the right rows, every dimension's slices and every time bucketing add up to the totals, panels equal their table rows, unique counts equal non-empty slices, Query series plus Everything else add up to the selection, and a filtered link reads back to the same numbers. `node tools/vt/run.mjs --suites invariants --export <zip> --states 150` runs it on a real export locally (4,110 checks pass on Sean's).
+- The Query builder could be pushed 4 px wider than a 360 px phone by one long filter chip ("Song is not …"); its grid column can now shrink and the chip shortens with an ellipsis.
+- Left as is: First/Last played show all-time dates whatever the range (they say when you first and last heard it).

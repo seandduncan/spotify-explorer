@@ -38,10 +38,17 @@ function indexes(ds) {
   if (wIdx.has(ds)) return wIdx.get(ds);
   const tc = ds.trackCols, byId = new Map(), byName = new Map(), byTitle = new Map();
   const ids = ds.dims.trackIds || [];
+  // One track id can carry several titles over the years (a "- Single Version" read once, say). A link stands for
+  // the song its id was streamed as most often.
+  const streams = new Uint32Array(tc.song.length), T = ds.cols.track;
+  for (let i = 0; i < T.length; i++) streams[T[i]]++;
+  const perId = new Map();
   for (let t = 0; t < tc.song.length; t++) {
-    if (tc.kind[t] !== 0) continue;
-    if (ids[t]) byId.set(ids[t], tc.song[t]);
+    if (tc.kind[t] !== 0 || !ids[t]) continue;
+    let m = perId.get(ids[t]); if (!m) perId.set(ids[t], m = new Map());
+    m.set(tc.song[t], (m.get(tc.song[t]) || 0) + streams[t]);
   }
+  for (const [id, m] of perId) { let best = -1, bn = -1; for (const [s, n] of m) if (n > bn || (n === bn && s < best)) { best = s; bn = n; } byId.set(id, best); }
   ds.dims.songs.forEach((name, s) => {
     const a = ds.dims.artists[tc.songArtist[s]] || '';
     byName.set(`${name.toLowerCase()}\u0001${a.toLowerCase()}`, s);
