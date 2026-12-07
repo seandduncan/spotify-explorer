@@ -72,6 +72,27 @@ rows.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
 const video = [];
 for (let i = 0; i < 150; i++) { const r = { ...rows[Math.floor(rnd() * rows.length)] }; r.ts = nowTs(T0 + Math.floor(rnd() * (T1 - T0))); video.push(r); }
 
+// Counting edge cases, added without drawing random numbers so everything above stays the same:
+// - streams that played 0 ms (not streams at all), including the only rows of one artist;
+// - one track id carrying two album names (an album re-released as a deluxe edition): each row keeps its own names;
+// - plays a few minutes either side of midnight UTC on New Year's Eve, which are on Dec 31 in New York;
+// - the export's own "skipped" flag on a stream that ended with stop (skips here count the next button only);
+// - two streams of one track that ended in the same second, read with the shorter (later-starting) one first.
+{
+  const mk = (ts, ms, extra) => { const r = blank(); Object.assign(r, { ts, ms_played: ms, platform: 'ios', master_metadata_track_name: 'Edge Song', master_metadata_album_artist_name: 'Edge Case Band', master_metadata_album_album_name: 'First Pressing', spotify_track_uri: 'spotify:track:fxedge1', reason_start: 'clickrow', reason_end: 'trackdone' }, extra); return r; };
+  rows.push(mk('2024-05-01T12:00:00Z', 0, { master_metadata_album_artist_name: 'Never Heard Band', spotify_track_uri: 'spotify:track:fxnever', reason_end: 'fwdbtn', skipped: true }));
+  rows.push(mk('2024-05-01T12:00:05Z', 0, { reason_end: 'fwdbtn' }));
+  rows.push(mk('2024-05-02T12:00:00Z', 200000));
+  rows.push(mk('2025-06-02T12:00:00Z', 200000, { master_metadata_album_album_name: 'First Pressing (Deluxe)' }));
+  rows.push(mk('2025-06-03T12:00:00Z', 120000, { master_metadata_album_album_name: 'First Pressing (Deluxe)', reason_end: 'endplay', skipped: true }));
+  rows.push(mk('2024-01-01T00:03:00Z', 150000));
+  rows.push(mk('2025-01-01T04:58:00Z', 100000));
+  rows.push(mk('2025-01-01T05:10:00Z', 100000));
+  rows.push(mk('2024-09-09T02:40:00Z', 60000));
+  rows.push(mk('2024-09-09T02:40:00Z', 3000000));
+  rows.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+}
+
 const files = {};
 const per = 15000; let n = 0;
 for (let i = 0; i < rows.length; i += per, n++) {

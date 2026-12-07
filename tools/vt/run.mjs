@@ -11,13 +11,14 @@ import { join, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
+import * as REF from './reference.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const WEB = join(ROOT, 'web'), OUT = join(ROOT, 'out', 'vt'), SHOTS = join(OUT, 'shots');
 mkdirSync(SHOTS, { recursive: true });
 const argv = process.argv.slice(2);
 const opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
-const SUITES = opt('--suites', 'errors,data,flows,layout,a11y,perf,colour,query').split(',');
+const SUITES = opt('--suites', 'errors,data,math,flows,layout,a11y,perf,colour,query').split(',');
 const CHROME = opt('--chrome', process.env.CHROME || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync));
 
 // ---------- fixtures ----------
@@ -210,7 +211,7 @@ function reference(rowsFile, tz = 'America/New_York', thr = 30000, keep = null) 
   const seen = new Set(), rows = [];
   for (const r of [...audio, ...video]) {
     if (!r || !r.master_metadata_track_name) continue;
-    const k = `${r.ts}|${r.spotify_track_uri}|${r.ms_played}`; if (seen.has(k)) continue; seen.add(k); rows.push(r);
+    const k = `${r.ts}|${r.spotify_track_uri}|${r.ms_played}`; if (seen.has(k)) continue; seen.add(k); if (r.ms_played > 0) rows.push(r);
   }
   const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', weekday: 'short', hour: 'numeric' });
   const DOWS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -234,17 +235,17 @@ function insightsReference(rowsFile, tz = 'America/New_York', thr = 30000) {
   const seen = new Set(), rows = [];
   for (const r of [...audio, ...video]) {
     if (!r || !r.master_metadata_track_name) continue;
-    const k = `${r.ts}|${r.spotify_track_uri}|${r.ms_played}`; if (seen.has(k)) continue; seen.add(k); rows.push(r);
+    const k = `${r.ts}|${r.spotify_track_uri}|${r.ms_played}`; if (seen.has(k)) continue; seen.add(k); if (r.ms_played > 0) rows.push(r);
   }
   const dayOf = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
   const dnum = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5;
-  const ev = rows.map(r => { const end = Date.parse(r.ts) / 1000, start = end - Math.ceil(r.ms_played / 1000); return { r, end, start, day: dnum(dayOf.format(new Date(start * 1000))) }; }).sort((a, b) => a.end - b.end);
-  // sessions
+  const ev = rows.map(r => { const end = Date.parse(r.ts) / 1000, start = end - Math.ceil(r.ms_played / 1000); return { r, end, start, day: dnum(dayOf.format(new Date(start * 1000))) }; }).sort((a, b) => a.start - b.start || a.end - b.end);
+  // sessions, in the order streams started
   let n = 0, lastEnd = -Infinity, sStart = 0, sEnd = 0, longest = 0;
   for (const e of ev) {
     if (!e.r.ms_played) continue;
     if (e.start - lastEnd > 1800) { if (n) longest = Math.max(longest, sEnd - sStart); n++; sStart = e.start; sEnd = e.end; }
-    else { sStart = Math.min(sStart, e.start); sEnd = Math.max(sEnd, e.end); }
+    else sEnd = Math.max(sEnd, e.end);
     lastEnd = Math.max(lastEnd, e.end);
   }
   if (n) longest = Math.max(longest, sEnd - sStart);
@@ -320,6 +321,164 @@ async function dataSuite() {
   check('data.insights-repeat', ia.best === ir.best && ia.bestSongs === ir.bestSongs, `app ${ia.best} in 7 days, ${ia.bestSongs} songs; reference ${ir.best}, ${ir.bestSongs}`);
   check('data.insights-spike', ia.spikeDay === ir.spikeDay && !!ir.spikeDay, `app ${ia.spikeDay} (${ia.firstSpikeRow}); reference ${ir.spikeDay}`);
   await p.ctx.close();
+}
+
+
+// ---------- suite: math (every breakdown against tools/vt/reference.mjs, the formatters at their edges) ----------
+// The app's own numbers for the current scope, keyed the way the reference keys them.
+async function appBreakdowns(p, kinds) {
+  return p.evaluate(async (kinds) => {
+    const L = window.__LHE, S = L.S, v = S.v, D = S.ds.dims, tc = S.ds.trackCols, data = await import('/js/data.js'), iso = data.isoDay;
+    const kc = { artist: new Int8Array(D.artists.length), album: new Int8Array(D.albums.length), song: new Int8Array(D.songs.length) };
+    for (let t = 0; t < tc.kind.length; t++) { kc.artist[tc.artist[t]] = tc.kind[t]; kc.album[tc.album[t]] = tc.kind[t]; kc.song[tc.song[t]] = tc.kind[t]; }
+    const f = data.emptyFilters(); f.kinds = new Set(kinds);
+    const idx = data.mask(v, f), thr = S.thr, s = data.summary(v, idx, thr), dm = v.dims;
+    const out = { rows: s.rows, ms: s.ms, plays: s.plays, skips: s.skips, artists: s.artists, albums: s.albums, songs: s.songs, days: s.days };
+    const by = (col, size, name) => {
+      const g = data.groupBy(v, idx, col, size, thr), sk = new Float64Array(size), lo = new Int32Array(size).fill(2147483647), hi = new Int32Array(size).fill(-2147483647), o = {};
+      for (let j = 0; j < idx.length; j++) { const i = idx[j], k = col[i]; sk[k] += v.skip[i]; if (v.day[i] < lo[k]) lo[k] = v.day[i]; if (v.day[i] > hi[k]) hi[k] = v.day[i]; }
+      for (let k = 0; k < size; k++) if (g.any[k]) { const n = name(k), e = o[n] || (o[n] = { ms: 0, plays: 0, rows: 0, skips: 0, first: '9999', last: '0000' }); e.ms += g.ms[k]; e.plays += g.plays[k]; e.rows += g.any[k]; e.skips += sk[k]; if (iso(lo[k]) < e.first) e.first = iso(lo[k]); if (iso(hi[k]) > e.last) e.last = iso(hi[k]); }
+      return o;
+    };
+    out.by_akey = by(dm.artist.col, dm.artist.size, (k) => `${kc.artist[k]}|${D.artists[k]}`);
+    out.by_alkey = by(dm.album.col, dm.album.size, (k) => `${kc.album[k]}|${D.albums[k]}|${D.artists[tc.albumArtist[k]]}`);
+    out.by_skey = by(dm.song.col, dm.song.size, (k) => `${kc.song[k]}|${D.songs[k].toLowerCase()}|${D.artists[tc.songArtist[k]].toLowerCase()}`);
+    out.by_year = by(dm.year.col, dm.year.size, String);
+    out.by_ym = by(dm.ym.col, dm.ym.size, (k) => `${v.y0 + Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`);
+    out.by_month = by(dm.month.col, 13, String);
+    out.by_dow = by(dm.dow.col, 7, String);
+    out.by_hour = by(dm.hour.col, 24, String);
+    out.by_date = by(Int32Array.from(v.day, d => d - v.minDay), v.maxDay - v.minDay + 1, (k) => iso(k + v.minDay));
+    const w0 = Math.floor((v.minDay - 4) / 7);
+    out.by_monday = by(Int32Array.from(v.week, w => w - w0), Math.floor((v.maxDay - 4) / 7) - w0 + 1, (k) => iso((k + w0) * 7 + 4));
+    const { _insights: m } = await import('/js/insights.js');
+    const ss = m.sessionsOf(v, idx, thr); let longest = 0, rows = 0, outside = 0, msSum = 0;
+    for (let x = 0; x < ss.n; x++) {
+      longest = Math.max(longest, ss.en[x] - ss.st[x]); rows += ss.rows[x]; msSum += ss.ms[x];
+      // every stream of a session lies inside it, and the session's day is its first stream's day
+      for (let o = ss.j0[x]; o <= ss.j1[x]; o++) { const i = idx[ss.ord[o]], st = v.end[i] - Math.ceil(v.ms[i] / 1000); if (st < ss.st[x] || v.end[i] > ss.en[x]) outside++; }
+      if (v.day[idx[ss.ord[ss.j0[x]]]] !== ss.day[x]) outside++;
+    }
+    out.sessions = { n: ss.n, longest, whole: rows === idx.length && msSum === s.ms && outside === 0 };
+    // the Edge Case Band's time per local day
+    out.edgeDays = {}; for (let j = 0; j < idx.length; j++) { const i = idx[j]; if (D.artists[dm.artist.col[i]] === 'Edge Case Band') out.edgeDays[iso(v.day[i])] = (out.edgeDays[iso(v.day[i])] || 0) + v.ms[i]; }
+    return out;
+  }, kinds);
+}
+function compareBreakdowns(T, ref, app) {
+  for (const k of ['rows', 'ms', 'plays', 'skips', 'artists', 'albums', 'songs', 'days']) check(`${T}.${k}`, ref[k] === app[k], `app ${app[k]}, reference ${ref[k]}`);
+  for (const k of Object.keys(ref).filter(x => x.startsWith('by_'))) {
+    const R = ref[k], A = app[k], bad = [];
+    for (const n of new Set([...Object.keys(R), ...Object.keys(A)])) if (JSON.stringify(R[n]) !== JSON.stringify(A[n])) bad.push(`${n}: app ${JSON.stringify(A[n])}, reference ${JSON.stringify(R[n])}`);
+    check(`${T}.${k.slice(3)}`, bad.length === 0, `${Object.keys(R).length} values${bad.length ? `, ${bad.length} differ; ${bad[0]}` : ''}`);
+  }
+}
+// Hours as the tables print them when the column's largest value is 10 h or more.
+const hoursText = (ms) => (Math.round(ms / 3.6e5) >= 1000 ? Math.round(ms / 3.6e6).toLocaleString('en-US') : (Math.round(ms / 3.6e5) / 10).toFixed(1));
+async function mathSuite() {
+  const rowsJson = JSON.parse(readFileSync(FIX.replace(/\.zip$/, '.rows.json'), 'utf8'));
+  for (const [tz, thr] of [['America/New_York', 30000], ['Asia/Kolkata', 0]]) {
+    const p = await page({ storage: { tz, thr: String(thr) } });
+    await load(p);
+    const { rows, dupes, zero } = REF.readRows(rowsJson);
+    REF.localise(rows, tz);
+    const T = `math.${tz.split('/')[1].toLowerCase()}-${thr / 1000}s`;
+    const ds = await p.evaluate(() => ({ dupes: window.__LHE.S.ds.dupes, zero: window.__LHE.S.ds.zeroRows }));
+    check(`${T}.dupes-and-zero`, ds.dupes === dupes && ds.zero === zero, `app ${JSON.stringify(ds)}, reference ${dupes} duplicates, ${zero} of 0 ms`);
+    for (const [scope, kinds] of [['music', [0]], ['all', [0, 1, 2]]]) {
+      const sub = rows.filter(x => kinds.includes(x.kind));
+      const app = await appBreakdowns(p, kinds), ref = REF.breakdowns(sub, thr);
+      compareBreakdowns(`${T}.${scope}`, ref, app);
+      if (scope === 'music') {
+        const rs = REF.sessions(sub), longest = Math.max(...rs.map(x => x.en - x.st));
+        check(`${T}.sessions`, app.sessions.n === rs.length && app.sessions.longest === longest && app.sessions.whole, `app ${JSON.stringify(app.sessions)}, reference ${rs.length} / ${longest}s`);
+      }
+    }
+    if (tz === 'America/New_York') {
+      // the fixture's edge cases, named so a failure says which rule broke
+      const app = await appBreakdowns(p, [0]);
+      check('math.edge.zero-ms-artist-left-out', !app.by_akey['0|Never Heard Band'], 'an artist known only from 0 ms rows');
+      check('math.edge.row-keeps-its-album', app.by_alkey['0|First Pressing|Edge Case Band']?.rows === 6 && app.by_alkey['0|First Pressing (Deluxe)|Edge Case Band']?.rows === 2, JSON.stringify([app.by_alkey['0|First Pressing|Edge Case Band'], app.by_alkey['0|First Pressing (Deluxe)|Edge Case Band']]));
+      check('math.edge.skip-is-next-button', app.by_skey['0|edge song|edge case band']?.skips === 0, 'stop with skipped=true, and a 0 ms next press, are not skips');
+      const nye = app.edgeDays?.['2024-12-31'], ny = app.edgeDays?.['2025-01-01'];
+      const refNye = REF.breakdowns(rows.filter(x => x.kind === 0 && x.artist === 'Edge Case Band'), thr).by_date;
+      check('math.edge.new-year-in-new-york', refNye['2024-12-31']?.ms === 100000 && refNye['2025-01-01']?.ms === 100000 && nye === 100000 && ny === 100000, JSON.stringify({ app: [nye, ny], reference: [refNye['2024-12-31'], refNye['2025-01-01']] }));
+      // a page that is not the engine: the Artists table's top row shows the reference's numbers
+      await p.evaluate(() => window.__LHE.go('artists')); await settle(p);
+      const top = await p.evaluate(() => { const tr = document.querySelector('#etable tbody tr[data-k]'); return { name: tr.querySelector('.gname, td:nth-child(2)')?.textContent, cells: [...tr.querySelectorAll('td')].map(td => td.textContent.trim()) }; });
+      const refTop = Object.entries(REF.breakdowns(rows.filter(x => x.kind === 0), thr).by_akey).sort((a, b) => b[1].ms - a[1].ms)[0];
+      check('math.page.artists-top-row', top.cells.some(c => c.includes(refTop[0].slice(2))) && top.cells.includes(refTop[1].plays.toLocaleString('en-US')) && top.cells.includes(hoursText(refTop[1].ms)), `${JSON.stringify(top.cells)} vs ${refTop[0]} ${hoursText(refTop[1].ms)} h, ${refTop[1].plays} plays`);
+      await formatterChecks(p);
+      await wrappedChecks(p);
+      await comparisonChecks(p);
+    }
+    check(`${T}.no-errors`, p.errors.length === 0, p.errors.slice(0, 2).join(' | '));
+    await p.ctx.close();
+  }
+}
+// Rounding at the edges of every unit: a value never shows as the top of one unit when it is the start of the next.
+async function formatterChecks(p) {
+  const r = await p.evaluate(async () => {
+    const c = await import('/js/charts.js'), k = await import('/js/core.js'), S = window.__LHE.S, m0 = S.metric; S.metric = 'ms';
+    const nb = (s) => s.replace(/ /g, ' ');
+    const out = {
+      dur: [500, 59400, 59600, 3569000, 3571000, 3.5978e8, 3.5998e8].map(x => nb(c.fmtDuration(x))),
+      compact: [999.4, 999.6, 9940, 9999.6, 999400, 999600, 9.94e6, 9.96e6].map(c.compact),
+      pct: [0, 0.0004, 0.0994, 0.0996, 0.5, 0.994, 0.996, 1, 1.5].map(k.pct),
+      change: [-0.996, -0.5, 0.0004, 0.996, 9].map(k.fmtChange),
+      amount: [20000, 40000, 3.57e6, 3.59e6, 3.597e7, 3.6e8].map(k.fmtAmount),
+      short: [40000, 3.59e6, 3.597e7].map(k.shortVal),
+      durH: [1.7e5, 3.598e8, 3.6e8].map(k.durUnit(4e8).fmt),
+      durH2: [1.7e4, 3.58e6, 3.599e6].map(k.durUnit(5e6).fmt),
+      durM: [20000, 40000, 3.5e6].map(k.durUnit(3.5e6).fmt),
+    };
+    S.metric = m0; return out;
+  });
+  const want = {
+    dur: ['1 s', '59 s', '1 min', '59 min', '1.0 h', '99.9 h', '100 h'],
+    compact: ['999', '1K', '9.9K', '10K', '999K', '1M', '9.9M', '10M'],
+    pct: ['0%', '<0.1%', '9.9%', '10%', '50%', '99%', '>99%', '100%', '150%'],
+    change: ['−>99%', '−50%', '±0%', '+100%', '×10'],
+    amount: ['<1 min', '1 min', '1.0 h', '1.0 h', '10 h', '100 h'],
+    short: ['1m', '1.0h', '10h'],
+    durH: ['<0.1', '99.9', '100'],
+    durH2: ['<0.01', '0.99', '1.0'],
+    durM: ['<1', '1', '58'],
+  };
+  for (const k of Object.keys(want)) check(`math.format.${k}`, JSON.stringify(r[k]) === JSON.stringify(want[k]), `got ${JSON.stringify(r[k])}, want ${JSON.stringify(want[k])}`);
+}
+// The Wrapped comparison's statistics on hand-made rankings.
+async function wrappedChecks(p) {
+  const r = await p.evaluate(async () => {
+    const W = await import('/js/wrapped.js');
+    const R = (pl) => { const wOrder = Object.keys(pl).map(Number).sort((a, b) => pl[b] - pl[a] || a - b); return { wPl: pl, wRank: new Map(wOrder.map((s, i) => [s, i + 1])), yRank: new Map(wOrder.map((s, i) => [s, i + 1])), wOrder }; };
+    const list = (songs) => songs.map((s, i) => ({ song: s, rank: i + 1 }));
+    // A twice in the list: counted once; your top 4 are exactly the 4 listed songs
+    const dup = W.compare(list([1, 2, 1, 3, 4]), R({ 1: 50, 2: 40, 3: 30, 4: 20, 5: 10 }));
+    // the listed order reversed against your plays: rho -1; no plays at all: no rho
+    const rev = W.compare(list([1, 2, 3, 4, 5]), R({ 1: 10, 2: 20, 3: 30, 4: 40, 5: 50 }));
+    const none = W.compare(list([1, 2, 3, 4, 5, 6]), R({ 9: 5 }));
+    // ties in your plays are averaged: songs 2 and 3 tie
+    const tie = W.compare(list([1, 2, 3, 4, 5]), R({ 1: 50, 2: 30, 3: 30, 4: 20, 5: 10 }));
+    // the median of an even count of gaps (0, 0, 1, 3) is the mean of the middle two, 0.5
+    const gap = W.compare(list([1, 2, 3, 4]), R({ 1: 50, 2: 40, 4: 30, 3: 20, 6: 25, 7: 24 }));
+    return { dup: [dup.found, dup.dupes, dup.inTop], rev: rev.rho, none: none.rho, tie: +tie.rho.toFixed(4), gap: gap.medianGap };
+  });
+  check('math.wrapped.duplicates-count-once', JSON.stringify(r.dup) === '[4,1,4]', JSON.stringify(r.dup));
+  check('math.wrapped.spearman', Math.abs(r.rev + 1) < 1e-9 && r.none === null && r.tie === 0.9747, JSON.stringify(r));
+  check('math.wrapped.median-gap', r.gap === 0.5, JSON.stringify(r.gap));
+}
+// Period comparisons: the second year of a history compares with the part of the first that it covers.
+async function comparisonChecks(p) {
+  const r = await p.evaluate(async () => {
+    const L = window.__LHE, v = L.S.v, core = await import('/js/core.js'), data = await import('/js/data.js');
+    const y = data.civil(v.minDay).y + 1;
+    L.setRange(data.daysFrom(y, 1, 1), data.daysFrom(y, 12, 31)); L.render();
+    const pr = core.prevRange();
+    return { y, pr: pr && [data.isoDay(pr[0]), data.isoDay(pr[1])], min: data.isoDay(v.minDay) };
+  });
+  check('math.compare.prev-period-clipped', !!r.pr && r.pr[0] === r.min && r.pr[1] === `${r.y - 1}-12-31`, JSON.stringify(r));
+  await p.evaluate(() => window.__LHE.setRange(null, null)); await settle(p);
 }
 
 // ---------- suite: flows ----------
@@ -1284,7 +1443,7 @@ async function querySuite() {
   }
 }
 
-const SUITE_FNS = { errors: async () => { await errorsSuite(); await storageBlocked(); }, data: dataSuite, flows: flowsSuite, layout: async () => { await layoutSuite(); await reachSuite(); }, a11y: a11ySuite, perf: perfSuite, colour: async () => { await colourSuite(); await colourPickSuite(); }, query: querySuite };
+const SUITE_FNS = { errors: async () => { await errorsSuite(); await storageBlocked(); }, data: dataSuite, math: mathSuite, flows: flowsSuite, layout: async () => { await layoutSuite(); await reachSuite(); }, a11y: a11ySuite, perf: perfSuite, colour: async () => { await colourSuite(); await colourPickSuite(); }, query: querySuite };
 for (const s of SUITES) { try { await SUITE_FNS[s](); } catch (e) { check(`${s}.crashed`, false, e.message.split('\n')[0]); } }
 await browser.close(); server.close();
 

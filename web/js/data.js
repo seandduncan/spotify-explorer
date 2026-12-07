@@ -2,6 +2,9 @@
 export const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const KIND_NAMES = ['Music', 'Podcasts', 'Audiobooks'];
+// The dataset format. Bumped whenever the way an export is counted changes, so a copy saved by an older version is
+// read again from the export rather than shown with the old counts.
+export const VERSION = 3;
 
 // Days since 1970-01-01 <-> civil date (Howard Hinnant's algorithm).
 export function civil(z) {
@@ -60,7 +63,9 @@ export function derive(ds, tz) {
     if (d < minDay) minDay = d; if (d > maxDay) maxDay = d;
     const t = cols.track[i];
     artist[i] = trackCols.artist[t]; album[i] = trackCols.album[t]; song[i] = trackCols.song[t]; kind[i] = trackCols.kind[t];
-    shuffle[i] = cols.flags[i] & 1; skip[i] = (cols.flags[i] & 2) || cols.rend[i] === fwd ? 1 : 0;
+    // Skipped: the stream ended with the next button. The export's own "skipped" field is left out because it only
+    // exists from 2022 on (and marks stops and back-button presses too), so it would make skipping look like it began then.
+    shuffle[i] = cols.flags[i] & 1; skip[i] = cols.rend[i] === fwd ? 1 : 0;
   }
   const y0 = civil(minDay).y, y1 = civil(maxDay).y;
   // First day each artist was ever played (any length, any filter): used by Discoveries.
@@ -164,11 +169,12 @@ export function groupBy(v, idx, col, size, thr) {
   return { ms, plays, any };
 }
 
+// Every ranking in the app orders the same way: by the measure, then by time, then by key (first seen first).
 export function ranked(g, metric, minKey = 0) {
   const out = [];
   const val = metric === 'plays' ? g.plays : g.ms;
   for (let k = minKey; k < val.length; k++) if (g.any[k]) out.push(k);
-  out.sort((a, b) => val[b] - val[a] || g.ms[b] - g.ms[a]);
+  out.sort((a, b) => val[b] - val[a] || g.ms[b] - g.ms[a] || a - b);
   return out;
 }
 
@@ -176,13 +182,13 @@ export function summary(v, idx, thr) {
   let ms = 0, plays = 0, skips = 0;
   const a = new Uint8Array(v.dims.artist.size), s = new Uint8Array(v.dims.song.size), al = new Uint8Array(v.dims.album.size);
   let na = 0, ns = 0, nal = 0;
-  const days = new Set();
+  const days = new Set(), playDays = new Set();
   let first = Infinity, last = -Infinity;
   const A = v.dims.artist.col, S = v.dims.song.col, AL = v.dims.album.col;
   for (let j = 0; j < idx.length; j++) {
     const i = idx[j], m = v.ms[i];
     ms += m;
-    if (m >= thr) plays++;
+    if (m >= thr) { plays++; playDays.add(v.day[i]); }
     skips += v.skip[i];
     if (!a[A[i]]) { a[A[i]] = 1; na++; }
     if (!s[S[i]]) { s[S[i]] = 1; ns++; }
@@ -190,7 +196,7 @@ export function summary(v, idx, thr) {
     const dd = v.day[i]; days.add(dd); if (dd < first) first = dd; if (dd > last) last = dd;
   }
   return {
-    ms, plays, rows: idx.length, skips, artists: na, songs: ns, albums: nal, days: days.size,
+    ms, plays, rows: idx.length, skips, artists: na, songs: ns, albums: nal, days: days.size, playDays: playDays.size,
     first: idx.length ? first : null, last: idx.length ? last : null,
   };
 }

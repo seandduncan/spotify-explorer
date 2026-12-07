@@ -15,21 +15,24 @@ const sv = (tag, attrs = {}, text) => {
 
 const NF = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 export const fmtInt = (x) => NF.format(Math.round(x));
+// Every formatter rounds first and then picks the unit, so a value never shows as the top of one unit ("60 s",
+// "1000K", "100.0 h") when it is really the start of the next.
 export function compact(x) {
   const a = Math.abs(x);
-  if (a >= 1e6) return `${+(x / 1e6).toFixed(a >= 1e7 ? 0 : 1)}M`;
-  if (a >= 1e4) return `${+(x / 1e3).toFixed(0)}K`;
-  if (a >= 1e3) return `${+(x / 1e3).toFixed(1)}K`;
+  if (a >= 999500) return `${+(x / 1e6).toFixed(a >= 9.95e6 ? 0 : 1)}M`;
+  if (a >= 9999.5) return `${+(x / 1e3).toFixed(0)}K`;
+  if (a >= 999.5) return `${+(x / 1e3).toFixed(1)}K`;
   return fmtInt(x);
 }
 export function fmtDuration(ms) {
-  const m = ms / 60000;
   // Non-breaking space between number and unit, so "1.5 h" never splits across lines.
-  if (m < 1) return `${Math.round(ms / 1000)}\u00a0s`;
-  if (m < 60) return `${Math.round(m)}\u00a0min`;
-  const h = m / 60;
-  if (h < 100) return `${h.toFixed(1)}\u00a0h`;
-  return `${fmtInt(h)}\u00a0h`;
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}\u00a0s`;
+  const m = Math.round(ms / 60000);
+  if (m < 60) return `${m}\u00a0min`;
+  const h1 = Math.round(ms / 3.6e5) / 10;
+  if (h1 < 100) return `${h1.toFixed(1)}\u00a0h`;
+  return `${fmtInt(ms / 3.6e6)}\u00a0h`;
 }
 
 // On touch, the first tap on a chart mark reads it (its tooltip shows) and a second tap on the same mark filters.

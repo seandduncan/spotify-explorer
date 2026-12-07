@@ -141,3 +141,18 @@ Built for the owner's ask to choose what is coloured, query the data, see it in 
 - **Filter tokens are worded like the chips** above the page ("Platform: iOS", "Platform is not iOS"). The table counts in the field's own noun ("387 artists", "Filter artists").
 - **Phones (under 600px):** the query row folds into one sentence ("Time listened by artist, top 8 · All time") with an "Edit query" button, so the chart is on the first screen; opening a panel (for example "Choose values" from an empty result) unfolds it. The chart chooser stays one row and scrolls sideways, keeping the chosen chart in view.
 - **Left for later:** reordering chosen values by drag; keyboard reading of individual chart marks (the table view covers it); a "per day" normalisation for comparing periods of different lengths; grouping by two fields at once.
+
+## Counting and math audit (December 2026)
+
+Every number was recomputed from Sean's raw export with an independent pandas reference (`tools/verify/ref.py`) and compared with the app, in four time zones (New York, UTC, Kolkata, Lord Howe) and four play lengths. After the fixes below they agree exactly on every dimension. Decisions made along the way:
+
+- **0 ms rows are dropped at import.** 2,996 rows in Sean's export played for 0 ms. They had added no time, but counted as streams and skips, made 53 artists and 388 songs appear that were never heard, and added 2 listening days.
+- **Each row keeps its own names.** 104 track ids carry two sets of names (mostly deluxe re-releases, a few renamed artists). Before, every play of the id went to whichever names were read first, so for example an album could show half its real plays.
+- **Skipped = ended with the next button.** The export's `skipped` flag only exists from 2022 and also marks stops and back-button presses; including it tripled the skip count (63,785 against 21,232) and made skipping jump in 2022.
+- **Sessions follow start order.** Taking streams in end order made the count depend on file order when two streams ended in the same second (3 sessions out of 11,270).
+- **Ties rank the same everywhere** (measure, then time, then first seen). Pages used to disagree on who was #1 in Plays mode.
+- **Rounding happens before the unit is picked**, so 59.6 s reads "1 min", not "60 s", and a share reads "100%" only when it is everything (">99%" otherwise).
+- **Previous periods cut short by the start of the history are compared per day** if they cover 30 days, so the second year of a history gets a change column on every page, as on Years. "New artists" isn't compared against the first 30 days of a history, where everything is new.
+- **Medians are true medians**; "typical day" on Overview is now called an average, which is what it is.
+- **Wrapped comparison**: a song listed twice counts once; the agreement score is Spearman's over songs with plays in the window, with tied play counts averaged (songs with no plays used to be given an invented order that looked like agreement).
+- **Known and left as is**: weekly/monthly bars at the ends of a range hold only part of their days (the Insights tile sparklines are scaled for this; timelines aren't); a session that crosses midnight at the end of a picked range is cut there; an album is album name + artist, so a compilation splits by artist.

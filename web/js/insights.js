@@ -15,23 +15,31 @@ const DAY_FLOOR = { ms: 3.6e6, plays: 20 }; // a day must be this far above usua
 
 // ---------------------------------------------------------------- computations (pure, cached per render)
 
-// Gap-based sessions over rows in time order (rows arrive ordered by when they ended).
+// Gap-based sessions: streams taken in the order they started; a stream that starts more than GAP after every stream
+// so far has ended begins a new session. (Taking them in the order they ended would let two streams that ended in the
+// same second land in different sessions depending on which was read first.) ord lists positions in idx in that
+// order, and each session is ord[j0] to ord[j1]; its day and hour are those of its first start.
 export function sessionsOf(v, idx, thr) {
-  const n = idx.length, st = new Float64Array(n), en = new Float64Array(n), ms = new Float64Array(n), pl = new Uint32Array(n), rows = new Uint32Array(n);
+  const n = idx.length, sOf = new Float64Array(n);
+  for (let j = 0; j < n; j++) { const i = idx[j]; sOf[j] = v.end[i] - Math.ceil(v.ms[i] / 1000); }
+  const ord = new Uint32Array(n); for (let j = 0; j < n; j++) ord[j] = j;
+  ord.sort((x, y) => sOf[x] - sOf[y] || v.end[idx[x]] - v.end[idx[y]] || x - y);
+  const st = new Float64Array(n), en = new Float64Array(n), ms = new Float64Array(n), pl = new Uint32Array(n), rows = new Uint32Array(n);
   const j0 = new Int32Array(n), j1 = new Int32Array(n), day = new Int32Array(n), hour = new Uint8Array(n);
   let c = -1, lastEnd = -Infinity;
-  for (let j = 0; j < n; j++) {
-    const i = idx[j], m = v.ms[i]; if (!m) continue;
-    const e = v.end[i], s = e - Math.ceil(m / 1000);
-    if (s - lastEnd > GAP) { c++; st[c] = s; en[c] = e; j0[c] = j; day[c] = v.day[i]; hour[c] = v.hour[i]; }
-    else if (s < st[c]) st[c] = s;
-    ms[c] += m; rows[c]++; if (m >= thr) pl[c]++; if (e > en[c]) en[c] = e; j1[c] = j;
+  for (let o = 0; o < n; o++) {
+    const j = ord[o], i = idx[j], m = v.ms[i]; if (!m) continue;
+    const e = v.end[i], s = sOf[j];
+    if (s - lastEnd > GAP) { c++; st[c] = s; en[c] = e; j0[c] = o; day[c] = v.day[i]; hour[c] = v.hour[i]; }
+    ms[c] += m; rows[c]++; if (m >= thr) pl[c]++; if (e > en[c]) en[c] = e; j1[c] = o;
     if (e > lastEnd) lastEnd = e;
   }
   const k = c + 1;
-  return { n: k, st: st.subarray(0, k), en: en.subarray(0, k), ms: ms.subarray(0, k), pl: pl.subarray(0, k), rows: rows.subarray(0, k), j0: j0.subarray(0, k), j1: j1.subarray(0, k), day: day.subarray(0, k), hour: hour.subarray(0, k) };
+  return { n: k, ord, st: st.subarray(0, k), en: en.subarray(0, k), ms: ms.subarray(0, k), pl: pl.subarray(0, k), rows: rows.subarray(0, k), j0: j0.subarray(0, k), j1: j1.subarray(0, k), day: day.subarray(0, k), hour: hour.subarray(0, k) };
 }
 const spanOf = (ss, s) => (ss.en[s] - ss.st[s]) * 1000;
+// The middle value of sorted numbers (the mean of the two middle ones when there is an even count).
+const median = (xs) => { const n = xs.length; return n ? (n % 2 ? xs[(n - 1) / 2] : (xs[n / 2 - 1] + xs[n / 2]) / 2) : 0; };
 
 // Longest run of consecutive days with any listening.
 function streakOf(v, idx, a, b) {
@@ -53,7 +61,7 @@ function periodStats(v, idx, a, b, ss0) {
   }
   const ss = ss0 || sessionsOf(v, idx, thr), lens = Array.from({ length: ss.n }, (_, s) => spanOf(ss, s)).sort((x, y) => x - y);
   const st = streakOf(v, idx, a, b);
-  return { ms, plays, rows: idx.length, skips, fresh, sessions: ss.n, median: lens.length ? lens[Math.floor((lens.length - 1) / 2)] : 0, streak: st, active: st.active, days: b - a + 1 };
+  return { ms, plays, rows: idx.length, skips, fresh, sessions: ss.n, median: median(lens), streak: st, active: st.active, days: b - a + 1 };
 }
 
 // Per-day values over [a, b] for the tile sparklines.
@@ -191,10 +199,14 @@ function renderTiles() {
   const prev = p ? cached('in:tiles-prev', () => { const idx = mask(v, { ...copyFilters(), from: p[0], to: p[1] }); return periodStats(v, idx, p[0], p[1]); }) : null;
   const pd = prev ? clipDays(p) : 0;
   const bk = buckets(a, b), days = cached('in:perday', () => perDay(v, S.idx, a, b, ssCur));
-  const fold = (arr, agg = 'sum', den) => bk.list.map((x) => { let t = 0, u = 0; for (let d = Math.max(x.a, a); d <= Math.min(x.b, b); d++) { t += agg === 'active' ? (arr[d - a] > 0 ? 1 : 0) : arr[d - a]; if (den) u += den[d - a]; } return den ? (u ? t / u : 0) : t; });
+  // A bucket the period only partly covers (the first week of a month, say) is scaled up to its full length, so the
+  // bars behind a number don't dip at the ends just because those buckets hold fewer days.
+  const fold = (arr, agg = 'sum', den) => bk.list.map((x) => { let t = 0, u = 0; const d0 = Math.max(x.a, a), d1 = Math.min(x.b, b); for (let d = d0; d <= d1; d++) { t += agg === 'active' ? (arr[d - a] > 0 ? 1 : 0) : arr[d - a]; if (den) u += den[d - a]; } return den ? (u ? t / u : 0) : t * ((x.b - x.a + 1) / (d1 - d0 + 1)); });
   const ratio = (x, y) => (prev ? perDayChange(x, cur.days, y, pd) : null);
   const pp = (x, y) => (prev ? x - y : null);
   const skipRate = (s) => (s.rows ? s.skips / s.rows : 0);
+  // In the first 30 days of a history every artist is new, so a period that starts there has no fair count to compare with.
+  const freshOk = !!p && p[0] - v.minDay >= 30;
   const T = [
     { id: 'time', label: 'Listening time', value: fmtDuration(cur.ms), raw: cur.ms, prev: prev && fmtDuration(prev.ms), ch: ratio(cur.ms, prev?.ms), spark: fold(days.ms) },
     { id: 'plays', label: 'Plays', value: fmtInt(cur.plays), prev: prev && fmtInt(prev.plays), ch: ratio(cur.plays, prev?.plays), spark: fold(days.pl) },
@@ -203,12 +215,12 @@ function renderTiles() {
     { id: 'median', label: 'Typical session', value: fmtDuration(cur.median), prev: prev && fmtDuration(prev.median), ch: prev && prev.median ? cur.median / prev.median - 1 : null },
     { id: 'streak', label: 'Longest streak', value: plural(cur.streak.len, 'day', 'days'), prev: prev && plural(prev.streak.len, 'day', 'days'), diff: prev ? cur.streak.len - prev.streak.len : null, unit: 'd',
       sub: cur.streak.len > 1 ? `${shortDay(cur.streak.from)} to ${shortDay(cur.streak.to)}` : null, go: cur.streak.len > 1 ? [cur.streak.from, cur.streak.to] : null },
-    { id: 'fresh', label: `New ${w.artists}`, value: fmtInt(cur.fresh), prev: prev && fmtInt(prev.fresh), ch: ratio(cur.fresh, prev?.fresh), spark: fold(days.fresh) },
+    { id: 'fresh', label: `New ${w.artists}`, value: fmtInt(cur.fresh), prev: prev && fmtInt(prev.fresh), ch: freshOk ? ratio(cur.fresh, prev?.fresh) : null, spark: fold(days.fresh) },
     { id: 'skip', label: 'Skip rate', value: pct(skipRate(cur)), prev: prev && pct(skipRate(prev)), diff: pp(skipRate(cur), skipRate(prev || cur)), unit: 'pp', spark: fold(days.sk, 'sum', days.rows) },
   ];
   const compareName = p ? rangeName(Math.max(p[0], v.minDay), Math.min(p[1], v.maxDay)) : null;
   document.getElementById('inTilesHint').textContent = p
-    ? `${rangeName(a, b)} against ${compareName}, per day so periods of different lengths compare fairly. The bars behind each number show it over the period. New ${w.artists} are ones you first heard in the period.`
+    ? `${rangeName(a, b)} against ${compareName}. Totals are compared per day, so periods of different lengths compare fairly; the streak and typical session are compared as they are. The bars behind each number show it over the period. New ${w.artists} are ones you first heard in the period.`
     : `${rangeName(a, b)}. Pick a time range to see the change from the period before. The bars behind each number show it over time. New ${w.artists} are ones you first heard in the period.`;
   const host = document.getElementById('inTiles'), out = [];
   for (const t of T) {
@@ -313,11 +325,11 @@ function renderSessions() {
   const bins = LEN_BINS.map(() => ({ n: 0, ms: 0 })), hours = Array.from({ length: 24 }, () => 0);
   for (let s = 0; s < ss.n; s++) { const m = lens[s] / 60000; const b = LEN_BINS.findIndex(([lo, hi]) => m >= lo && m < hi); bins[b].n++; bins[b].ms += ss.ms[s]; hours[ss.hour[s]]++; }
   const sorted = Float64Array.from(lens).sort();
-  const median = ss.n ? sorted[Math.floor((ss.n - 1) / 2)] : 0;
+  const med = median(sorted);
   const order = cached('in:sess-top', () => Array.from({ length: ss.n }, (_, s) => s).sort((x, y) => lens[y] - lens[x] || x - y).slice(0, 50));
   let tot = 0, plays = 0; for (let s = 0; s < ss.n; s++) { tot += ss.ms[s]; plays += ss.pl[s]; }
   document.getElementById('inSessHint').textContent = `A session is a run of streams with no more than 30 minutes between one ending and the next starting. Its length is from the first start to the last end. Hours are in ${S.tz.replace(/_/g, ' ')} time.`;
-  const nums = [['Sessions', fmtInt(ss.n)], ['Typical length', fmtDuration(median), 'half are shorter'], ['Plays per session', ss.n ? (plays / ss.n).toFixed(1) : '0', 'on average'], ['Longest', ss.n ? fmtDuration(lens[order[0]]) : '–', ss.n ? shortDay(ss.day[order[0]]) : '']];
+  const nums = [['Sessions', fmtInt(ss.n)], ['Typical length', fmtDuration(med), 'the median: half are shorter, half longer'], ['Plays per session', ss.n ? (plays / ss.n).toFixed(1) : '0', 'on average'], ['Longest', ss.n ? fmtDuration(lens[order[0]]) : '–', ss.n ? shortDay(ss.day[order[0]]) : '']];
   const dl = document.getElementById('inSessNums'); dl.replaceChildren(...nums.map(([t, d, sub]) => { const div = el('div'); const dd = el('dd', {}, d); if (sub) dd.append(el('small', {}, sub)); div.append(el('dt', {}, t), dd); return div; }));
   const bar = cssVar('--series');
   const lh = document.getElementById('inSessLen');
@@ -342,7 +354,7 @@ function renderSessions() {
   act.setTable('in-sesshour', () => ({ columns: ['Starts', 'Sessions', 'Share'], rows: hours.map((n, h) => [{ text: hourName(h), onClick: () => act.toggle('hour', h), title: 'Filter by this hour' }, fmtInt(n), pct(ss.n ? n / ss.n : 0)]) }));
   // The longest sessions: what led each one.
   const fmtT = new Intl.DateTimeFormat('en-US', { timeZone: S.tz, month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-  const lead = (s) => { const m = new Map(), A = v.dims.artist.col; let bk = null, bv = -1; for (let j = ss.j0[s]; j <= ss.j1[s]; j++) { const i = S.idx[j], k = A[i], x = (m.get(k) || 0) + v.ms[i]; m.set(k, x); if (x > bv) { bv = x; bk = k; } } return bk; };
+  const lead = (s) => { const m = new Map(), A = v.dims.artist.col; let bk = null, bv = -1; for (let j = ss.j0[s]; j <= ss.j1[s]; j++) { const i = S.idx[ss.ord[j]], k = A[i], x = (m.get(k) || 0) + v.ms[i]; m.set(k, x); if (x > bv) { bv = x; bk = k; } } return bk; };
   const leads = new Map(order.slice(0, 50).map(s => [s, lead(s)]));
   const u = durUnit(order.length ? lens[order[0]] : 0);
   grid(document.getElementById('inSessTop'), {
@@ -354,7 +366,7 @@ function renderSessions() {
       { id: 'pl', kind: 'num', label: 'Plays', cls: 'in-opt', fmt: (s) => fmtInt(ss.pl[s]) },
     ],
     actions: (s) => (leads.get(s) != null ? [{ id: 'artist', label: cap(w.artist), aria: `Open ${v.dims.artist.name(leads.get(s))}`, fn: () => act.open('artist', leads.get(s)) }] : []),
-    onOpen: (s) => { const d0 = ss.day[s], d1 = S.v.day[S.idx[ss.j1[s]]]; act.setRange(d0, Math.max(d0, d1)); }, openHint: 'Show the day of this session',
+    onOpen: (s) => { const d0 = ss.day[s]; let d1 = d0; for (let j = ss.j0[s]; j <= ss.j1[s]; j++) d1 = Math.max(d1, S.v.day[S.idx[ss.ord[j]]]); act.setRange(d0, Math.max(d0, d1)); }, openHint: 'Show the day of this session',
     empty: 'No sessions in this selection.',
   });
 }
@@ -379,7 +391,9 @@ function renderMovers() {
     for (let k = 0; k < d.size; k++) {
       if (!gC.any[k] && !gP.any[k]) continue;
       const now = valOf(gC.ms[k], gC.plays[k]), was = valOf(gP.ms[k], gP.plays[k]);
-      const diff = now - (was / dp) * dc; if (!diff) continue;
+      const diff = now - (was / dp) * dc;
+      // a change that rounds to nothing (under half a play) is no change
+      if (!diff || (isPlays() && Math.abs(diff) < 0.5)) continue;
       rows.push({ k, now, was, nowMs: gC.ms[k], wasMs: gP.ms[k], diff, ch: was > 0 ? perDayChange(now, dc, was, dp) : 'new' });
     }
     return { up: rows.filter(r => r.diff > 0).sort((x, y) => y.diff - x.diff).slice(0, 25), down: rows.filter(r => r.diff < 0).sort((x, y) => x.diff - y.diff).slice(0, 25) };
@@ -400,7 +414,7 @@ function renderMovers() {
         { id: 'was', kind: 'num', label: 'Before', cls: 'in-opt', unit: isPlays() ? null : um.name, fmt: (k) => fmtV(by.get(k).was, by.get(k).wasMs), title: prevName },
         { id: 'now', kind: 'num', label: 'Now', unit: isPlays() ? null : um.name, fmt: (k) => fmtV(by.get(k).now, by.get(k).nowMs), title: curName },
         // ranked by this: how much more (or less) than the earlier period's pace, over this period
-        { id: 'diff', kind: 'bar', label: dir === 'up' ? 'Gained' : 'Lost', unit: isPlays() ? null : um2.name, title: 'More or less than the earlier period’s pace, over this period. Rows are ranked by this.', get: (k) => Math.abs(by.get(k).diff), fmt: (k) => (isPlays() ? fmtInt(Math.abs(Math.round(by.get(k).diff))) : um2.fmt(Math.abs(by.get(k).diff))) },
+        { id: 'diff', kind: 'bar', label: dir === 'up' ? 'Gained' : 'Lost', unit: isPlays() ? null : um2.name, title: 'More or less than the earlier period’s pace, over this period. Rows are ranked by this.', get: (k) => Math.abs(by.get(k).diff), fmt: (k) => (isPlays() ? fmtInt(Math.round(Math.abs(by.get(k).diff))) : um2.fmt(Math.abs(by.get(k).diff))) },
         { id: 'ch', kind: 'num', label: 'Change', cls: 'in-opt', get: (k) => by.get(k).ch, fmt: (k) => fmtChange(by.get(k).ch) },
       ],
       onOpen: (k, o) => (o.page ? act.go(dk, k) : act.open(dk, k)), onFilter: (k) => act.toggle(dk, k),

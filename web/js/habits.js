@@ -113,11 +113,11 @@ function renderPivot() {
   }
   const raw = isPlays() ? pl : ms;
   const values = raw.map((row) => { const tot = row.reduce((x, y) => x + y, 0) || 1; return [...row].map(x => (share ? x / tot : x)); });
-  const fmt = share ? (x) => (x < 0.005 ? '<1%' : `${Math.round(x * 100)}%`) : shortVal;
+  const fmt = share ? (x) => (x < 0.005 ? '<1%' : x < 1 && Math.round(x * 100) === 100 ? '>99%' : `${Math.round(x * 100)}%`) : shortVal;
   const rowName = (k) => (rd.full ? rd.full(k) : rd.name(k));
   heatmap(document.getElementById('pivot'), {
     rows: rows.map(rowName), cols: cols.map(k => cd.name(k)), values, showValues: true, fmt, label: `${rd.label} by ${cd.label}`, cornerLabel: rd.label,
-    tipLines: (r, c) => tipFor(`${rowName(rows[r])}, ${cd.name(cols[c])}`, ms[r][c], pl[r][c], share ? [[`${Math.round(values[r][c] * 100)}%`, 'of this row']] : []),
+    tipLines: (r, c) => tipFor(`${rowName(rows[r])}, ${cd.name(cols[c])}`, ms[r][c], pl[r][c], share ? [[pct(values[r][c]), 'of this row']] : []),
     onCell: (r, c) => { (S.f.sets[rk] ||= new Set()).add(rows[r]); (S.f.sets[ck] ||= new Set()).add(cols[c]); act.render(); },
     onRow: (r) => act.toggle(rk, rows[r]), onCol: (c) => act.toggle(ck, cols[c]),
   });

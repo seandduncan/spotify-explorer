@@ -36,7 +36,11 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
     const c = colOf(d), k = c * 24 + v.hour[i], m = v.ms[i];
     cellMs[k] += m; if (m >= thr) cellPl[k]++;
   }
-  for (let k = 0; k < cell.length; k++) { cell[k] = plays ? cellPl[k] : cellMs[k]; tot[(k / 24) | 0] += cell[k]; }
+  // The last column can cover fewer days than the others: its shades and bar are drawn as if it were a full column
+  // (scaled by per / its days), so it doesn't look like a slump. Tooltips and the table give its real numbers.
+  const fill = (c) => per / (colDays(c)[1] - colDays(c)[0] + 1);
+  const raw = new Float64Array(ncol);
+  for (let k = 0; k < cell.length; k++) { const c = (k / 24) | 0, x = plays ? cellPl[k] : cellMs[k]; raw[c] += x; cell[k] = x * fill(c); tot[c] += cell[k]; }
   // scale: square root, capped at the 99th percentile of non-empty cells so one marathon day doesn't wash everything out
   const nz = []; for (const x of cell) if (x > 0) nz.push(x);
   nz.sort((x, y) => x - y);
@@ -182,6 +186,6 @@ export function spectrogram(host, { v, idx, a, b, metric, thr, fmtValue, onRange
   // table view data, built only when someone opens it
   return () => ({
     columns: ['Dates', 'Total', ...Array.from({ length: 24 }, (_, h) => hourName(h))],
-    rows: Array.from({ length: ncol }, (_, c) => { const [d0, d1] = colDays(c); return [d0 === d1 ? fmtDay(d0) : `${fmtDay(d0)} – ${fmtDay(d1)}`, fmtValue(tot[c]), ...Array.from({ length: 24 }, (_, h) => fmtValue(cell[c * 24 + h]))]; }),
+    rows: Array.from({ length: ncol }, (_, c) => { const [d0, d1] = colDays(c); return [d0 === d1 ? fmtDay(d0) : `${fmtDay(d0)} – ${fmtDay(d1)}`, fmtValue(raw[c]), ...Array.from({ length: 24 }, (_, h) => fmtValue(plays ? cellPl[c * 24 + h] : cellMs[c * 24 + h]))]; }),
   });
 }

@@ -21,7 +21,7 @@ export function grid(host, o) {
     keys = [...keys].sort((x, y) => {
       const a = vals.get(x), b = vals.get(y);
       if (a == null && b == null) return 0; if (a == null) return 1; if (b == null) return -1;
-      return (typeof a === 'string' ? a.localeCompare(b) : a - b) * dir;
+      return (typeof a === 'string' ? a.localeCompare(b) : a - b) * dir || (o.tie ? o.tie(x, y) * -dir : 0);
     });
   }
   const rankOf = new Map(); keys.forEach((k, i) => rankOf.set(k, i + 1));

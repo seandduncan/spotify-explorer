@@ -549,11 +549,11 @@ function hintOf(r, sr) {
   else if (q.v === 'table') w.push(`Every ${r.bk.g} with listening, newest first.`);
   if (q.m === 'skiprate') w.push(`Skip rate is skipped streams out of all streams; with fewer than ${MIN_RATE} streams there is no rate.`);
   else if (!r.additive) w.push(`A ${q.m === 'days' ? 'day' : words()[q.m.slice(0, -1)]} counted in one ${q.g ? 'value or ' : ''}period can count again in another, so these don’t add up to the total.`);
-  if (q.v === 'share' && q.g && (!r.other || small)) w.push('Shares are of the values shown, not of all listening.');
+  if (q.v === 'share' && q.g && (!r.other || small)) w.push('Shares are of the values drawn, not of all listening.');
   if (q.v === 'bars' && !r.additive && sr.length > 1) w.push('Bars stand side by side, since this measure doesn’t stack.');
   if (OVER_TIME.has(q.v) || q.v === 'top') w.push(drillHint().replace('Click', 'Click a mark') + '.');
   // last, so "Show it" follows it
-  if (small && OVER_TIME.has(q.v)) w.push(`${on} is left out: the ${nounOf(q.g, r.drawn.length)} drawn are ${pct(r.drawnShare)} of your listening, so it would flatten them.`);
+  if (small && OVER_TIME.has(q.v)) w.push(`${on} is left out: the ${nounOf(q.g, r.drawn.length)} drawn are ${pct(r.drawnShare)} of your listening time, so it would flatten them.`);
   return w;
 }
 
@@ -768,12 +768,13 @@ function renderTable(r, host) {
     const keys = r.ranked, d = r.d, u = unitOf(m, Math.max(0, ...keys.slice(0, 1).map(k => r.totVal(k) || 0)));
     const shownSet = new Set(r.drawn.slice(0, MAX_COLOURED));
     grid(host, {
-      id: 'q-table', label: titleOf(r), pageSize: 25, noun: [nounOf(q.g, 1), nounOf(q.g)], keys,
+      id: 'q-table', label: titleOf(r), pageSize: 25, noun: [nounOf(q.g, 1), nounOf(q.g)], keys, tie: (x, y) => r.tot.ms[y] - r.tot.ms[x] || x - y,
       sort: ui.tsort, onSort: (col, dir) => { ui.tsort = { col, dir }; renderTable(r, host); host.querySelector(`[data-fk="q-table:sort:${col}"]`)?.focus(); },
       columns: [
-        { id: 'rank', kind: 'rank', label: '#' },
+        // the rank by the measure, so only while the table is sorted by it
+        { id: 'rank', kind: 'rank', label: '#', hidden: !!ui.tsort && !(ui.tsort.col === 'val' && ui.tsort.dir === 'desc') },
         { id: 'name', kind: 'text', primary: true, label: fieldLabel(q.g), get: (k) => fullOf(q.g, k), fmt: (k) => nameOf(q.g, k), sub: d.sub ? (k) => d.sub(k) : null, swatch: (k) => (shownSet.has(k) ? r.slots.get(k) || 0 : undefined), csv: (k) => fullOf(q.g, k) },
-        { id: 'val', kind: 'bar', label: measureLabel(m), unit: m === 'ms' ? u.name || (u.div === 3.6e6 ? 'hours' : 'minutes') : null, get: (k) => r.totVal(k) ?? 0, fmt: (k) => (m === 'ms' ? fmtMs(r.totVal(k), u) : u.full(r.totVal(k))), csv: (k) => (m === 'ms' ? Math.round(r.totVal(k) / 1000) : rate ? rateCsv(r.totVal(k)) : r.totVal(k)), csvLabel: m === 'ms' ? 'Time listened (seconds)' : measureLabel(m) },
+        { id: 'val', kind: 'bar', label: measureLabel(m), unit: m === 'ms' ? u.name || (u.div === 3.6e6 ? 'hours' : 'minutes') : null, get: (k) => r.totVal(k) ?? null, fmt: (k) => (m === 'ms' ? fmtMs(r.totVal(k), u) : u.full(r.totVal(k))), csv: (k) => (m === 'ms' ? Math.round(r.totVal(k) / 1000) : rate ? rateCsv(r.totVal(k)) : r.totVal(k)), csvLabel: m === 'ms' ? 'Time listened (seconds)' : measureLabel(m) },
         ...(share ? [{ id: 'share', kind: 'num', label: 'Share', cls: 'in-opt', get: (k) => (r.totVal(k) || 0) / (all || 1), fmt: (k) => pct((r.totVal(k) || 0) / (all || 1)), csv: (k) => ((r.totVal(k) || 0) / (all || 1)).toFixed(4) }] : []),
         ...(m !== 'ms' ? [{ id: 'ms', kind: 'num', label: 'Time', cls: 'in-opt', get: (k) => r.tot.ms[k], fmt: (k) => fmtDuration(r.tot.ms[k]), csv: (k) => Math.round(r.tot.ms[k] / 1000), csvLabel: 'Time (seconds)' }] : []),
         ...(m !== 'plays' ? [{ id: 'plays', kind: 'num', label: 'Plays', cls: 'in-opt', get: (k) => r.tot.pl[k], fmt: (k) => fmtInt(r.tot.pl[k]), csv: (k) => r.tot.pl[k] }] : []),

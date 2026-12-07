@@ -12,12 +12,20 @@ Spotify → Account → Privacy settings → Download your data → **Extended s
 
 ## How it counts
 
-- `ts` in the export is when a stream **ended**, in UTC. Start time = `ts` − `ms_played`, shown in the time zone you pick (default America/New_York, with daylight saving).
+- `ts` in the export is when a stream **ended**, in UTC. Start time = `ts` − `ms_played`, and its day, hour, weekday, week (Monday to Sunday), month and year are read in the time zone you pick (default America/New_York, with daylight saving).
+- A **stream** is a row. Exact duplicate rows (same time, item and duration) count once. Rows that played for 0 ms (queued or loaded but never heard) are not streams: they add no time, play, skip, day, artist or song.
 - **Time** sums every stream. **Plays** count streams of at least 30 s by default (changeable: any length, 1 min, 2 min).
-- Exact duplicate rows (same time, track and duration) are dropped. Music videos in `Streaming_History_Video_*` count as music.
-- A "song" is title + artist, so the same song on an album and a compilation counts once. Albums are album + artist.
-- "Skipped" means the stream ended with the next button.
+- **Skipped** means the stream ended with the next button (`reason_end` `fwdbtn`). The export's own `skipped` field is not used: it only exists from 2022 on, so it would make skipping seem to start then.
+- Each row is credited to the names it carries, even when one track id carries different album or artist names over the years (a deluxe re-release, a renamed artist).
+- A "song" is title + artist (ignoring case), so the same song on an album and a compilation counts once. Albums are album + artist. Music videos in `Streaming_History_Video_*` count as music.
+- Rankings break ties the same way everywhere: by the measure, then time, then first seen.
+- Changes against an earlier period are per day, so periods of different lengths compare fairly; a previous period cut short by the start of your history is compared if it covers at least 30 days.
+- A listening session is a run of streams, taken in the order they started, with no more than 30 minutes between one ending and the next starting.
 - IP addresses in the export are never read.
+
+### Checking the numbers
+
+`npm test` runs the `math` suite, which recomputes every breakdown (artist, album, song, year, month, week, day, weekday, hour, unique counts, skips, sessions) from a synthetic export with an independent counter (`tools/vt/reference.mjs`) and checks the app agrees exactly, plus the formatters at their rounding edges. To check a real export on your own machine, `tools/verify/` has a separate pandas reference: unzip the export, run `ref.py` on it, `app_dump.mjs` on the zip, and `compare.py` on the two outputs. Nothing leaves your machine, and the outputs are git-ignored JSON.
 
 ## Run locally
 

@@ -1,6 +1,6 @@
 // The shell: import, pages and routing, the time range, filters, side panel, search, settings and keyboard.
 import { loadDataset, saveDataset, clearDataset } from './store.js';
-import { derive, mask, groupBy, ranked, summary, emptyFilters, civil, daysFrom, isoDay, parseIso, KIND_NAMES, DOW, hourName } from './data.js';
+import { derive, mask, groupBy, ranked, summary, emptyFilters, civil, daysFrom, isoDay, parseIso, KIND_NAMES, DOW, hourName, VERSION } from './data.js';
 import { el, tip, dataTable, fmtInt, fmtDuration } from './charts.js';
 import { MONTHS } from './data.js';
 import { echarts, resizeAll, TEST, chartCount } from './viz.js';
@@ -698,10 +698,12 @@ new ResizeObserver(([e]) => document.documentElement.style.setProperty('--toph',
 // ---------- boot ----------
 (async () => {
   const ds = await loadDataset();
-  if (ds && ds.version === 2) { S.saved = true; start(ds); }
+  if (ds && ds.version === VERSION) { S.saved = true; start(ds); }
   else {
     if (ds) clearDataset().catch(() => {});
     $('welcome').classList.remove('hide');
+    // A copy saved by an older version counted some things differently: ask for the export again rather than show it.
+    if (ds) $('progress').textContent = 'This site now counts your history more precisely. Pick your export again to see the corrected numbers.';
     try { const rm = sessionStorage.getItem('removed'); if (rm) { sessionStorage.removeItem('removed'); $('progress').textContent = rm === '2' ? 'Cleared from this tab.' : 'Removed. Your listening history is no longer stored in this browser.'; } } catch { /* storage off */ }
   }
 })();

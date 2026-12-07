@@ -73,8 +73,8 @@ function renderWrapped() {
   else {
     const fullBy = isPlays() ? `plays of ${S.thr / 1000}s or more` : 'listening time';
     const agree = c.rho == null ? '' : c.rho > 0.7 ? ' The two orders agree closely.' : c.rho > 0.4 ? ' The two orders broadly agree.' : ' The two orders differ a lot.';
-    const gap = c.medianGap == null || F < 2 ? '' : c.medianGap === 0 ? ' Most songs sit exactly where Wrapped put them.' : ` A typical song sits ${pl(c.medianGap, 'place', 'places')} from where Wrapped put it.`;
-    $('wSummary').textContent = `Wrapped ${y} listed ${pl(N, 'song', 'songs')}; ${F} ${F === 1 ? 'is' : 'are'} in your export. `
+    const gap = c.medianGap == null || F < 2 ? '' : c.medianGap === 0 ? ' Most songs sit exactly where Wrapped put them.' : ` A typical song sits ${+c.medianGap.toFixed(1)} ${c.medianGap === 1 ? 'place' : 'places'} from where Wrapped put it.`;
+    $('wSummary').textContent = `Wrapped ${y} listed ${pl(N, 'song', 'songs')}; ${F} ${F === 1 ? 'is' : 'are'} in your export${c.dupes ? ` (${pl(c.dupes, 'line repeats', 'lines repeat')} a song listed above it, counted once)` : ''}. `
       + `Applying Wrapped's rules to your plays (Jan 1 to ${cutoffLabel(end)}, 30 seconds or more, private sessions left out), ${c.inTop} of ${F === 1 ? 'it makes' : 'them make'} your own top ${F}.`
       + gap + agree + (c.unranked ? ` ${pl(c.unranked, 'song has', 'songs have')} no qualifying plays in that window.` : '')
       + ` Over the whole of ${y} by ${fullBy}, ${c.yTop} ${c.yTop === 1 ? 'is' : 'are'} in your top ${F}.` + notFound + extra;
@@ -82,7 +82,7 @@ function renderWrapped() {
   if (!ok) return;
   // Rank against rank: on the diagonal means Wrapped agrees with your play counts.
   const cap = Math.ceil((F + 10) / 10) * 10, M = Math.ceil((N + 1) / 10) * 10;
-  const pts = m.filter(x => x.song >= 0).map(x => { const wr = R.wRank.get(x.song); return { value: [x.rank, wr && wr < cap ? wr : cap], song: x.song, beyond: !wr || wr >= cap, wr }; });
+  const once = new Set(), pts = m.filter(x => x.song >= 0 && !once.has(x.song) && once.add(x.song)).map(x => { const wr = R.wRank.get(x.song); return { value: [x.rank, wr && wr < cap ? wr : cap], song: x.song, beyond: !wr || wr >= cap, wr }; });
   const host = $('wChart');
   host.setAttribute('role', 'img'); host.setAttribute('aria-label', `Each song's Wrapped rank against its rank by your plays under Wrapped's rules, ${y}. The table below has the numbers.`);
   chart(host, {
