@@ -77,7 +77,7 @@ export function renderDetail(root, dk, key, { compact = false } = {}) {
   const first = v.first[dk][key], last = v.last[dk][key];
   out.push(numbers([
     ['Listened', fmtDuration(s.ms), `${pct(s.ms / (all.ms || 1))} of all listening`],
-    [cap(playsLabel()), fmtInt(s.plays), s.days > 1 ? `on ${plural(s.days, 'day', 'days')}` : ''],
+    [cap(playsLabel()), fmtInt(s.plays), s.playDays > 1 ? `on ${plural(s.playDays, 'day', 'days')}` : ''],
     ['Rank', rank ? `#${fmtInt(rank)}` : '–', `of ${plural(of, w[dk], w[`${dk}s`])} by ${isPlays() ? 'plays' : 'time'}`],
     ['First played', shortDay(first), last !== first ? `last ${shortDay(last)}` : ''],
     ['Skipped', s.rows ? pct(s.skips / s.rows) : '–', `finished ${s.rows ? pct(done / s.rows) : '–'}`],
@@ -150,15 +150,23 @@ function perYear(dk) {
   const v = S.v, d = v.dims[dk], ny = v.y1 - v.y0 + 1;
   return cached(`yr:${dk}`, () => {
     const idx = mask(v, { ...copyFilters(), from: null, to: null });
-    const arr = Array.from({ length: ny }, () => new Float64Array(d.size));
+    const arr = Array.from({ length: ny }, () => new Float64Array(d.size)), ms = Array.from({ length: ny }, () => new Float64Array(d.size));
     const plays = isPlays();
-    for (let j = 0; j < idx.length; j++) { const i = idx[j]; arr[v.year[i] - v.y0][d.col[i]] += plays ? (v.ms[i] >= S.thr ? 1 : 0) : v.ms[i]; }
+    for (let j = 0; j < idx.length; j++) { const i = idx[j], y = v.year[i] - v.y0, k = d.col[i]; arr[y][k] += plays ? (v.ms[i] >= S.thr ? 1 : 0) : v.ms[i]; ms[y][k] += v.ms[i]; }
+    // value per year and its time, for ranking the same way as every list (value, then time, then order)
+    arr.ms = ms;
     return arr;
   });
 }
+// Rank of key in year y: one more than the entries ahead of it, ties broken as ranked() breaks them.
+function yearRank(per, y, key) {
+  const a = per[y], m = per.ms[y], x = a[key], xm = m[key]; let r = 1;
+  for (let k = 0; k < a.length; k++) if (a[k] > x || (a[k] === x && a[k] > 0 && (m[k] > xm || (m[k] === xm && k < key)))) r++;
+  return r;
+}
 function rankLine(p, dk, key) {
   const v = S.v, per = perYear(dk), parts = [];
-  for (let y = 0; y < per.length; y++) { const x = per[y][key]; if (!(x > 0)) continue; let r = 1; for (const z of per[y]) if (z > x) r++; parts.push(`#${compactRank(r)} in ${v.y0 + y}`); }
+  for (let y = 0; y < per.length; y++) { const x = per[y][key]; if (!(x > 0)) continue; parts.push(`#${compactRank(yearRank(per, y, key))} in ${v.y0 + y}`); }
   p.textContent = parts.length ? `Rank by year: ${parts.join(', ')}.` : '';
 }
 function yearBars(h, dk, key, slot) {
@@ -169,7 +177,7 @@ function yearBars(h, dk, key, slot) {
   const years = [], vals = [], ranks = [];
   for (let y = Math.max(0, y0); y0 >= 0 && y <= y1; y++) {
     const x = per[y][key];
-    let r = 0; if (x > 0) { r = 1; const a = per[y]; for (let k = 0; k < a.length; k++) if (a[k] > x) r++; }
+    const r = x > 0 ? yearRank(per, y, key) : 0;
     years.push(String(v.y0 + y)); vals.push(x); ranks.push(r);
   }
   const u = unitFor(isPlays() ? 0 : Math.max(0, ...vals));
@@ -235,7 +243,7 @@ function renderYear(root, y, { compact }) {
     ['Change', ch == null ? '–' : fmtChange(ch), !prev ? 'first year of your history' : !pval ? `no ${y - 1} to compare` : thin ? `too little listening in ${s.days < 30 ? y : y - 1} to compare` : `a day, vs ${y - 1}${partial ? ' (part of a year)' : ''}`],
     [cap(w.artists), fmtInt(s.artists), `${fmtInt(fresh)} new this year`],
     [cap(w.songs), fmtInt(s.songs), ''],
-    ['Days with listening', fmtInt(s.days), s.days ? `${fmtDuration(s.ms / s.days)} a day` : ''],
+    ['Days with listening', fmtInt(s.days), s.days ? `${fmtDuration(s.ms / s.days)} on each, on average` : ''],
   ]));
   const go = el('button', { type: 'button', class: 'btn', 'data-fk': `year:${y}:show` }, `Show ${y} on every page`);
   go.onclick = () => act.setRange(daysFrom(y, 1, 1), daysFrom(y, 12, 31));

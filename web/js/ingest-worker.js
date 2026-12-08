@@ -1,6 +1,7 @@
 // Turns a Spotify Extended Streaming History export (the zip, or its JSON files) into compact columns.
 // Runs off the main thread. Nothing here leaves the browser. ip_addr is never read.
 import { listZip, readZipText } from './zip.js';
+import { VERSION } from './data.js';
 
 const NOT_SPOTIFY = "This doesn't look like a Spotify Extended Streaming History file.";
 const FILE_RE = /Streaming_History_(Audio|Video)_.*\.json$/i;
@@ -52,7 +53,7 @@ async function ingest(files, progress) {
   const trackSong = [], trackAlbum = [], trackArtist = [], trackKind = [];
   const rows = [];
   const seen = new Set();
-  let dupes = 0, skippedRows = 0;
+  let dupes = 0, skippedRows = 0, zeroRows = 0;
   const platCache = new Map();
   for (let ti = 0; ti < texts.length; ti++) {
     progress(`Parsing file ${ti + 1} of ${texts.length}`);
@@ -77,10 +78,17 @@ async function ingest(files, progress) {
       const end = Date.parse(r.ts) / 1000;
       if (!Number.isFinite(end)) { skippedRows++; continue; }
       const ms = Math.max(0, Math.min(0xffffffff, Math.round(+r.ms_played || 0)));
+      // The same stream listed twice (same end time, item and duration) counts once.
       const dk = `${r.ts}\u0001${key}\u0001${ms}`;
       if (seen.has(dk)) { dupes++; continue; }
       seen.add(dk);
-      const t = tracks.id(key, () => {
+      // A stream that played for 0 ms was queued or loaded but never heard: it is not a stream, a play, a skip or a
+      // day of listening, and an artist or song known only from such rows was never listened to.
+      if (ms === 0) { zeroRows++; continue; }
+      // Each row is credited to the names it carries. One track id can carry different names over the years (an
+      // album re-released as a deluxe edition, an artist renamed), so the id alone would credit every play to
+      // whichever names happened to be read first.
+      const t = tracks.id(`${key}\u0001${kind}\u0001${title}\u0001${artist}\u0001${album}`, () => {
         const ar = artists.id(`${kind}\u0001${artist}`, () => artist);
         trackArtist.push(ar);
         trackAlbum.push(albums.id(`${kind}\u0001${album}\u0001${artist}`, () => album));
@@ -121,7 +129,7 @@ async function ingest(files, progress) {
     song: Uint32Array.from(trackSong), album: Uint32Array.from(trackAlbum), artist: Uint32Array.from(trackArtist),
     kind: Uint8Array.from(trackKind), albumArtist, songArtist,
   };
-  return { version: 2, importedAt: Date.now(), n, dupes, skippedRows, dims, cols, trackCols };
+  return { version: VERSION, importedAt: Date.now(), n, dupes, skippedRows, zeroRows, dims, cols, trackCols };
 }
 
 self.onmessage = async (ev) => {

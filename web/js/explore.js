@@ -66,7 +66,7 @@ export const explorePage = (dk) => {
     }
     // summary sentence (telephone test: say what matters)
     const tot = isPlays() ? g.plays.reduce((x, y) => x + y, 0) : g.ms.reduce((x, y) => x + y, 0);
-    let top = -1; for (const k of keys) if (top < 0 || valOf(g.ms[k], g.plays[k]) > valOf(g.ms[top], g.plays[top])) top = k;
+    const top = ranked(g, S.metric)[0];
     document.getElementById('esum').textContent = keys.length
       ? `${plural(keys.length, w[dk], w[`${dk}s`])} ${a === b ? 'on' : 'in'} ${rangeName(a, b).replace(/^All time$/, 'all your history')}. ${d.full ? d.full(top) : d.name(top)} leads with ${pct(valOf(g.ms[top], g.plays[top]) / (tot || 1))} of ${isPlays() ? 'plays' : 'listening'}.`
       : `No ${w[`${dk}s`]} in this selection.`;
@@ -144,7 +144,7 @@ export const explorePage = (dk) => {
     const u2 = durUnit(maxMs);
     // per day, with the current period cut to your history, so a part-month or part-year compares fairly
     const curDays = Math.min(b, v.maxDay) - Math.max(a, v.minDay) + 1, prevDays = extra.pr ? extra.pr[1] - extra.pr[0] + 1 : 1;
-    const change = (k) => { if (!extra.prev) return null; const p = valOf(extra.prev.ms[k], extra.prev.plays[k]), c = valOf(g.ms[k], g.plays[k]); return p > 0 ? perDayChange(c, curDays, p, prevDays) : c > 0 ? 'new' : null; };
+    const change = (k) => { if (!extra.prev) return null; const p = valOf(extra.prev.ms[k], extra.prev.plays[k]), c = valOf(g.ms[k], g.plays[k]); return p > 0 ? perDayChange(c, curDays, p, prevDays) : c > 0 && !extra.prev.any[k] ? 'new' : null; };
     const metricCol = isPlays() ? 'plays' : 'ms';
     const sort = S.route.sort || { col: metricCol, dir: 'desc' };
     // Albums and songs can be grouped under their artist: artists in order of their own total, rows sorted inside.
@@ -178,6 +178,8 @@ export const explorePage = (dk) => {
     const host = document.getElementById('etable');
     grid(host, {
       id: `t-${dk}`, label: `${cap(w[`${dk}s`])}, ${rangeName(a, b)}`, noun: [w[dk], w[`${dk}s`]], keys, columns: cols, sort, pageSize: 100,
+      // equal values rank as everywhere else: more time first, then first seen
+      tie: (x, y) => g.ms[y] - g.ms[x] || x - y,
       onSort: (col, dir) => { S.route.sort = { col, dir }; act.render({ quiet: true, keepPanel: true }); },
       search: d.full ? (k) => d.full(k) : (k) => d.name(k), filterLabel: `Filter ${w[`${dk}s`]}`,
       group, extraTools: groupBtn ? [groupBtn] : null,

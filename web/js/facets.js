@@ -23,8 +23,9 @@ export function renderFacets(host) {
     if (dk === 'kind' && keys.length < 2) continue; // only music: nothing to choose
     if (!keys.length && !(S.f.sets[dk]?.size || S.f.not[dk]?.size)) continue; // nothing here in this selection
     if (!d.ordered && dk !== 'kind') keys.sort((a, b) => valOf(g.ms[b], g.plays[b]) - valOf(g.ms[a], g.plays[a]));
-    const total = keys.reduce((t, k) => t + valOf(g.ms[k], g.plays[k]), 0) || 1;
     const inc = dk === 'kind' ? S.f.kinds : S.f.sets[dk], exc = S.f.not[dk];
+    // shares are of the values you haven't ruled out
+    const total = keys.reduce((t, k) => t + (exc?.has(k) ? 0 : valOf(g.ms[k], g.plays[k])), 0) || 1;
     const active = dk === 'kind' ? !(S.f.kinds.size === 1 && S.f.kinds.has(0)) : (inc?.size || exc?.size);
     const isOpen = open.has(dk) || active;
     const sec = el('section', { class: `facet${active ? ' active' : ''}` });
@@ -44,7 +45,7 @@ export function renderFacets(host) {
         const val = valOf(g.ms[k], g.plays[k]);
         main.append(el('span', { class: 'fbox', 'aria-hidden': 'true' }), el('span', { class: 'fname' }, name), el('span', { class: 'fcount' }, off ? '–' : fmtAmount(val)));
         const only = dk === 'kind' ? S.f.kinds.size === 1 : false;
-        main.setAttribute('aria-label', `${name}, ${isPlays() ? `${fmtAmount(val)} plays` : fmtAmount(val)}, ${pct(val / total)}. ${on ? (only ? 'Selected.' : 'Selected; press to remove.') : off ? 'Excluded; press to allow.' : 'Press to show only this.'}`);
+        main.setAttribute('aria-label', `${name}, ${isPlays() ? `${fmtAmount(val)} plays` : fmtAmount(val)}, ${off ? '' : `${pct(val / total)}. `}${on ? (only ? 'Selected.' : 'Selected; press to remove.') : off ? 'Excluded; press to allow.' : 'Press to show only this.'}`);
         main.onclick = () => pick(dk, k, on);
         const acts = el('span', { class: 'facts' });
         const plus = el('button', { type: 'button', class: 'fact', 'aria-label': `${on ? 'Remove' : 'Include'} ${name}`, title: on ? `Remove ${name}` : `Include ${name} as well`, 'data-fk': `facet:${dk}:${k}:inc` }, on ? '×' : '+');
@@ -55,7 +56,7 @@ export function renderFacets(host) {
           minus.onclick = () => act.exclude(dk, k);
           acts.append(minus);
         }
-        const bar = el('span', { class: 'fbar', 'aria-hidden': 'true' }); const i = el('i'); i.style.width = `${(val / total) * 100}%`; bar.append(i);
+        const bar = el('span', { class: 'fbar', 'aria-hidden': 'true' }); const i = el('i'); i.style.width = `${off ? 0 : (val / total) * 100}%`; bar.append(i);
         li.append(main, acts, bar);
         ul.append(li);
       }

@@ -224,15 +224,29 @@ export const valOf = (ms, plays) => (isPlays() ? plays : ms);
 export const valText = (ms, plays) => (isPlays() ? `${fmtInt(plays)} ${plays === 1 ? 'play' : 'plays'}` : fmtDuration(ms));
 export const playsLabel = (n = 2) => (S.thr ? `${n === 1 ? 'play' : 'plays'} of ${S.thr / 1000}s or more` : n === 1 ? 'play' : 'plays');
 export const tipFor = (title, ms, plays, extra = []) => [[title], [fmtDuration(ms), 'listened'], [fmtInt(plays), playsLabel()], ...extra];
-export const shortVal = (x) => (isPlays() ? compact(x) : x >= 3.6e6 * 10 ? `${compact(x / 3.6e6)}h` : x >= 3.6e6 ? `${(x / 3.6e6).toFixed(1)}h` : x >= 60000 ? `${Math.round(x / 60000)}m` : x > 0 ? '<1m' : '0');
-export const pct = (x) => (x <= 0 ? '0%' : x < 0.001 ? '<0.1%' : x < 0.1 ? `${(x * 100).toFixed(1)}%` : `${Math.round(x * 100)}%`);
+export const shortVal = (x) => {
+  if (isPlays()) return compact(x);
+  const h1 = Math.round(x / 3.6e5) / 10;
+  return h1 >= 10 ? `${compact(x / 3.6e6)}h` : x >= 3.6e6 || Math.round(x / 60000) >= 60 ? `${h1.toFixed(1)}h` : x >= 30000 ? `${Math.round(x / 60000)}m` : x > 0 ? '<1m' : '0';
+};
+// A share as a percentage. Rounded first, so 9.96% reads "10%", not "10.0%"; never "100%" unless it is all, and never
+// "0%" unless it is none.
+export const pct = (x) => {
+  if (!(x > 0)) return '0%';
+  if (x >= 1) return `${fmtInt(x * 100)}%`;
+  if (x < 0.001) return '<0.1%';
+  const p1 = Math.round(x * 1000) / 10;
+  if (p1 < 10) return `${p1.toFixed(1)}%`;
+  const p0 = Math.round(x * 100);
+  return p0 >= 100 ? '>99%' : `${p0}%`;
+};
 export const plural = (n, one, many) => `${fmtInt(n)} ${n === 1 ? one : many}`;
 
 // One unit per column, picked from the column's largest value, so numbers line up (DRUIDS: craft).
 export function durUnit(maxMs) {
-  if (maxMs >= 10 * 3.6e6) return { name: 'h', fmt: (ms) => (ms <= 0 ? '0' : ms < 3.6e5 ? '<0.1' : (ms / 3.6e6) >= 100 ? fmtInt(ms / 3.6e6) : (ms / 3.6e6).toFixed(1)) };
-  if (maxMs >= 3.6e6) return { name: 'h', fmt: (ms) => (ms <= 0 ? '0' : ms < 3.6e4 ? '<0.01' : (ms / 3.6e6).toFixed(ms >= 3.6e6 ? 1 : 2)) };
-  return { name: 'min', fmt: (ms) => (ms <= 0 ? '0' : ms < 60000 ? '<1' : fmtInt(ms / 60000)) };
+  if (maxMs >= 10 * 3.6e6) return { name: 'h', fmt: (ms) => (ms <= 0 ? '0' : ms < 1.8e5 ? '<0.1' : Math.round(ms / 3.6e5) >= 1000 ? fmtInt(ms / 3.6e6) : (Math.round(ms / 3.6e5) / 10).toFixed(1)) };
+  if (maxMs >= 3.6e6) return { name: 'h', fmt: (ms) => (ms <= 0 ? '0' : ms < 1.8e4 ? '<0.01' : Math.round(ms / 3.6e4) >= 100 ? (Math.round(ms / 3.6e5) / 10).toFixed(1) : (Math.round(ms / 3.6e4) / 100).toFixed(2)) };
+  return { name: 'min', fmt: (ms) => (ms <= 0 ? '0' : ms < 30000 ? '<1' : fmtInt(ms / 60000)) };
 }
 // Values for charts in readable units: hours (or minutes for small totals), or plays.
 export function unitFor(maxMs) {
@@ -361,20 +375,28 @@ function stepOnce(a, b, dir) {
   }
   return [a + dir * L, b + dir * L];
 }
-// The period before the current one, for change columns: the same period ‹ would go to. None when it starts before
-// your history does (a part-period would make every change look huge) or has no plays at all.
+// The period before the current one, for change columns: the same period ‹ would go to, cut to your history. A
+// period your history only partly covers is still compared (changes are per day), as long as it covers 30 days of
+// it, or all of it when it is shorter; none when it has no plays at all.
 export function prevRange() {
-  const p = stepPlan(-1, { skip: false });
-  if (!p || p[0] < S.v.minDay || !hasPlays(p[0], p[1])) return null;
-  return p;
+  const p = stepPlan(-1, { skip: false }), v = S.v;
+  if (!p || p[1] < v.minDay) return null;
+  const a = Math.max(p[0], v.minDay);
+  if (a > p[0] && p[1] - a + 1 < Math.min(30, p[1] - p[0] + 1)) return null;
+  return hasPlays(a, p[1]) ? [a, p[1]] : null;
 }
 // Filters with fresh sets, safe to change.
 export const copyFilters = (f = S.f) => ({ ...f, kinds: new Set(f.kinds), sets: Object.fromEntries(Object.entries(f.sets).map(([k, x]) => [k, new Set(x)])), not: Object.fromEntries(Object.entries(f.not).map(([k, x]) => [k, new Set(x)])) });
 // A change as text: "+12%", "−40%", "×12" for very large rises, "±0%" when it is too small to show.
-export const fmtChange = (x) => (x === 'new' ? 'new' : x == null || !isFinite(x) ? '–' : Math.abs(x) < 0.001 ? '±0%' : x >= 9 ? `×${fmtInt(Math.round(x + 1))}` : `${x >= 0 ? '+' : '−'}${pct(Math.abs(x))}`);
+// A rise is rounded plainly (+99.6% reads +100%); a fall keeps pct's rule, so −100% only when it stopped altogether.
+export const fmtChange = (x) => (x === 'new' ? 'new' : x == null || !isFinite(x) ? '–' : Math.abs(x) < 0.001 ? '±0%' : x >= 9 ? `×${fmtInt(Math.round(x + 1))}` : x > 0 ? `+${x < 0.0995 ? (Math.round(x * 1000) / 10).toFixed(1) : fmtInt(x * 100)}%` : `−${pct(-x)}`);
 // Change per day between two periods, so a part-year compares fairly with a whole one.
 export function perDayChange(val, days, pval, pdays) { return pval > 0 && days > 0 && pdays > 0 ? (val / days) / (pval / pdays) - 1 : null; }
 // Days of a year that your history covers.
 export function yearDays(y) { const v = S.v; return Math.max(0, Math.min(v.maxDay, daysFrom(y, 12, 31)) - Math.max(v.minDay, daysFrom(y, 1, 1)) + 1); }
 // Counts in facets and summaries: "2,005 h", "4.2 h", "35 min", or plays.
-export const fmtAmount = (x) => (isPlays() ? fmtInt(x) : x >= 3.6e7 ? `${fmtInt(x / 3.6e6)} h` : x >= 3.6e6 ? `${(x / 3.6e6).toFixed(1)} h` : x >= 60000 ? `${Math.round(x / 60000)} min` : x > 0 ? '<1 min' : '0');
+export const fmtAmount = (x) => {
+  if (isPlays()) return fmtInt(x);
+  const h1 = Math.round(x / 3.6e5) / 10, m = Math.round(x / 60000);
+  return h1 >= 10 ? `${fmtInt(x / 3.6e6)} h` : m >= 60 ? `${h1.toFixed(1)} h` : x >= 30000 ? `${m} min` : x > 0 ? '<1 min' : '0';
+};

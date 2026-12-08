@@ -77,7 +77,8 @@ function subject() {
 function renderHero() {
   const v = S.v, idx = S.idx, s = summary(v, idx, S.thr), [a, b] = S.span;
   const hours = s.ms / 3.6e6;
-  const amount = isPlays() ? `${fmtInt(s.plays)} ${s.plays === 1 ? 'play' : 'plays'}` : hours >= 10 ? `${fmtInt(hours)} hours` : hours >= 1 ? `${hours.toFixed(1)} hours` : `${fmtInt(s.ms / 60000)} minutes`;
+  const h1 = Math.round(hours * 10) / 10, mins = Math.round(s.ms / 60000);
+  const amount = isPlays() ? `${fmtInt(s.plays)} ${s.plays === 1 ? 'play' : 'plays'}` : h1 >= 10 ? `${fmtInt(hours)} hours` : mins >= 60 ? `${h1.toFixed(1)} ${h1 === 1 ? 'hour' : 'hours'}` : mins ? `${fmtInt(mins)} ${mins === 1 ? 'minute' : 'minutes'}` : `${fmtInt(Math.round(s.ms / 1000))} seconds`;
   const rn = rangeName(a, b), range = rn === 'All time' ? `from ${fmtDay(a)} to ${fmtDay(b)}` : /^\d{4}$/.test(rn) ? `in ${rn}` : a === b ? `on ${rn}` : `from ${rn.replace(/ to /, ' to ')}`;
   const H = document.getElementById('headline');
   if (!idx.length) { H.textContent = 'Nothing matches these filters.'; document.getElementById('subline').textContent = 'Remove a filter or widen the time range.'; return; }
@@ -96,7 +97,7 @@ function renderHero() {
   const parts = [];
   if (s.artists > 1) parts.push(`${fmtInt(s.artists)} ${w.artists}, ${fmtInt(s.songs)} ${w.songs}. ${v.dims.artist.name(top)} led with ${pct(valOf(g.ms[top], g.plays[top]) / tot)}.`);
   parts.push(isPlays() ? `${fmtDuration(s.ms)} listened.` : `${fmtInt(s.plays)} ${playsLabel(s.plays)}.`);
-  if (days > 1) parts.push(`You listened on ${fmtInt(s.days)} of ${fmtInt(days)} days${s.days > 1 ? `, ${fmtDuration(s.ms / s.days)} on a typical one` : ''}.`);
+  if (days > 1) parts.push(`You listened on ${fmtInt(s.days)} of ${fmtInt(days)} days${s.days > 1 ? `, ${fmtDuration(s.ms / s.days)} a day on average` : ''}.`);
   if (streak > 2) parts.push(`Longest streak ${fmtInt(streak)} days, to ${fmtDay(sEnd)}.`);
   if (best != null && days > 6) parts.push(`Biggest day ${fmtDay(best)}: ${isPlays() ? `${fmtInt(bestVal)} plays` : fmtDuration(bestMs)}.`);
   parts.push(`${pct(s.rows ? s.skips / s.rows : 0)} of streams skipped.`);
@@ -111,7 +112,7 @@ function renderSpectrogram() {
     onHour: (h) => act.toggle('hour', h), tip, tipLines: tipFor,
     announce: (msg) => { document.getElementById('announce').textContent = msg; },
     onLayout: ({ perCol, height, cap: c }) => {
-      document.getElementById('speccap').textContent = `${isPlays() ? `${fmtInt(c)} ${c === 1 ? 'play' : 'plays'}` : fmtDuration(c)} or more in an hour`;
+      document.getElementById('speccap').textContent = `${isPlays() ? `${fmtInt(c)} ${c === 1 ? 'play' : 'plays'}` : fmtDuration(c)} or more in an hour${Math.round(perCol) > 1 ? ` of ${Math.round(perCol)} days` : ''}`;
       const n = Math.round(perCol);
       document.getElementById('spechint').textContent = `Each column is ${n > 1 ? `${n} days` : 'a day'} and each row an hour, in ${S.tz.replace(/_/g, ' ')} time. The bars underneath are each column's total. Drag across to zoom in; click an hour label to filter by it.`;
       document.getElementById('spectrogram').style.minHeight = `${height}px`;
@@ -177,7 +178,7 @@ export function renderTaste() {
   const host = document.getElementById('taste'), multi = document.getElementById('tasteMulti');
   const many = S.tasteMode === 'multi';
   host.classList.toggle('hide', many); multi.classList.toggle('hide', !many);
-  const who = picked && mine.length ? `The ${w.artists} you picked to colour` : `Your eight most-listened ${w.artists} in this selection`;
+  const who = picked && mine.length ? `The ${w.artists} you picked to colour` : `Your eight most-listened ${w.artists} in this selection, by time`;
   document.getElementById('tasteHint').textContent = many
     ? `${who}, one chart each, all on the same scale so the shapes compare. Click a name to open that ${w.artist}; drag across bars to zoom.`
     : `${who}, stacked over time. Each keeps its colour on every page${picked ? '' : ' while it stays in your top eight'}${greyIdx.length ? '; the rest share one grey band' : ''}. ${matchMedia('(pointer: coarse)').matches ? 'Tap a band to read it, tap again' : 'Click a band'} to open that ${w.artist}.`;

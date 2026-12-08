@@ -11,15 +11,15 @@ function yearData() {
   return cached('years', () => {
     const v = S.v, ny = v.y1 - v.y0 + 1, A = v.dims.artist, plays = isPlays();
     const idx = mask(v, { ...copyFilters(), from: null, to: null });
-    const Y = Array.from({ length: ny }, (_, i) => ({ y: v.y0 + i, ms: 0, pl: 0, rows: 0, days: new Set(), art: new Map(), newVal: 0, val: 0 }));
+    const Y = Array.from({ length: ny }, (_, i) => ({ y: v.y0 + i, ms: 0, pl: 0, rows: 0, days: new Set(), art: new Map(), artMs: new Map(), newVal: 0, val: 0 }));
     for (let j = 0; j < idx.length; j++) {
       const i = idx[j], r = Y[v.year[i] - v.y0], x = plays ? (v.ms[i] >= S.thr ? 1 : 0) : v.ms[i];
       r.ms += v.ms[i]; if (v.ms[i] >= S.thr) r.pl++; r.rows++; r.days.add(v.day[i]); r.val += x;
-      const a = A.col[i]; r.art.set(a, (r.art.get(a) || 0) + x);
+      const a = A.col[i]; r.art.set(a, (r.art.get(a) || 0) + x); r.artMs.set(a, (r.artMs.get(a) || 0) + v.ms[i]);
       if (civil(v.artistFirst[a]).y === r.y) r.newVal += x;
     }
     for (const r of Y) {
-      const vals = [...r.art.entries()].sort((p, q) => q[1] - p[1]);
+      const vals = [...r.art.entries()].sort((p, q) => q[1] - p[1] || r.artMs.get(q[0]) - r.artMs.get(p[0]) || p[0] - q[0]);
       r.top = vals.slice(0, 10).map(([k]) => k);
       r.top10 = r.val ? vals.slice(0, 10).reduce((t, [, x]) => t + x, 0) / r.val : 0;
       r.artists = vals.length; r.nDays = r.days.size;
@@ -58,7 +58,7 @@ export const yearsPage = {
     const c1 = el('div'); c1.append(el('div', { id: 'discover', class: 'chart-host' }), tableView('discover', 'Discoveries table'));
     const c2 = el('div'); c2.append(el('h3', {}, 'Biggest finds'), el('div', { id: 'l-finds' }));
     cols.append(c1, c2);
-    disc.append(dh, el('p', { class: 'hint' }, 'Artists you played for the first time, by month. The first 30 days of your history are left out, because everything in them looks new.'), cols);
+    disc.append(dh, el('p', { class: 'hint' }, 'Artists you played for the first time, by month. Months start with the first full month after your history is 30 days old, because everything before that looks new.'), cols);
     root.replaceChildren(t, ym, cal, rk, disc);
     document.getElementById('calYear').onchange = (e) => { S.calYear = +e.target.value; renderCalendar(); };
   },
