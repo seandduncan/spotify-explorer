@@ -719,3 +719,6 @@ if (TEST) window.__LHE = {
     return { rows: s.rows, ms: s.ms, plays: s.plays, artists: s.artists, years, dh, top: ranked(g, 'ms').slice(0, 5).map(k => ad.name(k)) };
   },
 };
+
+// Inside seanduncan.dev's corridor: say when the first screen is up, so the frame can come forward.
+if (window.parent !== window) requestAnimationFrame(() => requestAnimationFrame(() => parent.postMessage({ sd: "ready" }, "https://seanduncan.dev")));
